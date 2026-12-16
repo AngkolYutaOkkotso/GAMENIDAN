@@ -299,10 +299,23 @@
         $q("acc-method").textContent = p.method === "guest" ? "Guest account" : "Signed in with " + p.method;
         const img = $q("acc-avatar");
         if (p.avatar) { img.src = p.avatar; img.classList.remove("hidden"); } else img.classList.add("hidden");
-        $q("acc-sync").textContent = Auth.configured() ? STATUS[SaveSystem.status] : "Cloud saves are not configured (see README) – playing local-only.";
+        const syncLabel = STATUS[SaveSystem.status] || STATUS.local;
+        const syncError = SaveSystem.error || Auth.initError;
+        $q("acc-sync").textContent = Auth.configured()
+            ? syncLabel + (SaveSystem.status === "error" && syncError ? " Details: " + syncError : "")
+            : (Auth.initError
+                ? "Cloud service could not start: " + Auth.initError
+                : "Cloud saves are not configured (see README) – playing local-only.");
 
         const box = $q("acc-actions"); box.innerHTML = "";
         if (!Auth.configured()) return;
+        if (Auth.user && SaveSystem.status === "error") {
+            const retry = document.createElement("button");
+            retry.className = "game-button primary";
+            retry.textContent = "Retry cloud sync";
+            retry.onclick = async () => { retry.disabled = true; await SaveSystem.sync(); renderAccount(); };
+            box.appendChild(retry);
+        }
         const names = { google: "Google", discord: "Discord" };
         if (p.method === "guest") {
             const email = document.createElement("button");
