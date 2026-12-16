@@ -8,7 +8,7 @@
 const SaveSystem = (() => {
     const TABLE = "player_saves";
     const DEBOUNCE_MS = 2500;
-    let timer = null, status = "local", dirty = false, syncing = null;
+    let timer = null, status = "local", dirty = false, syncing = null, lastError = "";
     const listeners = [];
 
     const setStatus = s => { if (s === status) return; status = s; listeners.forEach(fn => fn(s)); };   // only notify on change
@@ -41,6 +41,7 @@ const SaveSystem = (() => {
 
     async function upload() {
         setStatus("syncing");
+        lastError = "";
         try {
             const data = serialize();
             const { error } = await Promise.race([
@@ -48,7 +49,11 @@ const SaveSystem = (() => {
                 new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 8000))]);
             if (error) throw error;
             dirty = false; setStatus("synced");
-        } catch (e) { console.warn("Cloud save failed:", e.message); setStatus("error"); }
+        } catch (e) {
+            lastError = e?.message || String(e) || "Unknown cloud save error.";
+            console.warn("Cloud save failed:", lastError);
+            setStatus("error");
+        }
     }
 
     /* Called after login/startup: reconcile cloud and local. */
@@ -65,13 +70,19 @@ const SaveSystem = (() => {
     async function doSync() {
         if (!ready()) return;
         setStatus("syncing");
+        lastError = "";
         let row, error;
         try {
             ({ data: row, error } = await Promise.race([
                 Auth.client.from(TABLE).select("data").eq("user_id", Auth.user.id).maybeSingle(),
                 new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 8000))]));
         } catch (e) { error = e; }
-        if (error) { console.warn("Cloud load failed:", error.message); setStatus("error"); return; }
+        if (error) {
+            lastError = error?.message || String(error) || "Unknown cloud load error.";
+            console.warn("Cloud load failed:", lastError);
+            setStatus("error");
+            return;
+        }
 
         if (!row) { await upload(); return; }                     // first time: upload local progress
 
@@ -95,6 +106,10 @@ const SaveSystem = (() => {
     document.addEventListener("visibilitychange", () => { if (document.hidden && dirty) pushNow(); });
     window.addEventListener("pagehide", () => { if (dirty) pushNow(); });
 
-    return { schedulePush, pushNow, sync, serialize, onStatus, get status() { return status; } };
+    return {
+        schedulePush, pushNow, sync, serialize, onStatus,
+        get status() { return status; },
+        get error() { return lastError; }
+    };
 })();
 window.SaveSystem = SaveSystem;

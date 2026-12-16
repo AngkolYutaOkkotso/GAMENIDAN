@@ -9,7 +9,7 @@
    * If Supabase is not configured the game simply runs local-only.
 ========================================================= */
 const Auth = (() => {
-    let client = null, user = null, initialized = false;
+    let client = null, user = null, initialized = false, initError = "";
     const listeners = [], readyWaiters = [];
 
     const cfg = () => window.MILO_CONFIG || {};
@@ -71,17 +71,30 @@ const Auth = (() => {
     async function init() {
         guestId();
         if (!hasKeys()) { markReady(); emit(); return; }
+
+        // A temporary session/network failure must not discard the client. If we
+        // set client=null here, the game can never retry cloud auth until reload.
         try {
             await withTimeout(loadLibrary(), 10000);
             client = window.supabase.createClient(cfg().SUPABASE_URL, cfg().SUPABASE_ANON_KEY);
-            const { data } = await withTimeout(client.auth.getSession());
-            user = data.session ? data.session.user : null;
         } catch (e) {
-            console.warn("Cloud saves unavailable, playing local-only:", e.message);
-            client = null; user = null;
+            initError = e.message || "Could not initialize Supabase.";
+            console.warn("Cloud accounts could not initialize:", initError);
+            client = null;
         }
 
         if (client) {
+            try {
+                const { data, error } = await withTimeout(client.auth.getSession());
+                if (error) throw error;
+                user = data.session ? data.session.user : null;
+                initError = "";
+            } catch (e) {
+                // Keep the client alive so a later login / retry can still work.
+                initError = e.message || "Could not check the saved session.";
+                user = null;
+                console.warn("Could not restore cloud session; cloud login can be retried:", initError);
+            }
             client.auth.onAuthStateChange((event, session) => {
                 const newUser = session ? session.user : null;
                 const changed = (newUser && newUser.id) !== (user && user.id) || event === "USER_UPDATED";
@@ -179,6 +192,7 @@ const Auth = (() => {
         get client() { return client; },
         get user() { return user; },
         get initialized() { return initialized; },
+        get initError() { return initError; },
         configured
     };
 })();
