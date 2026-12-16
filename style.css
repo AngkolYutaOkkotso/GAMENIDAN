@@ -113,6 +113,7 @@ kbd{padding:2px 7px;border-radius:6px;border:1px solid var(--line);background:#1
 .setting-row{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 0;border-bottom:1px solid var(--line)}
 .setting-row p{margin:4px 0 0;color:var(--muted)}
 .toggle-button{min-width:82px;background:#2e9b68}
+#world-map-menu{position:absolute;inset:0;z-index:20}
 .world-map-panel{
   position:absolute;
   z-index:20;
@@ -314,6 +315,12 @@ h1,h2,.game-title,.eyebrow,.game-button,.back-button,.level-button{font-family:"
 .tbtn.l{left:12px;bottom:34px}.tbtn.r{left:92px;bottom:34px}.tbtn.u{left:52px;bottom:112px;width:54px;height:54px}
 .tbtn.j{right:12px;bottom:34px}.tbtn.a{right:92px;bottom:34px}.tbtn.d{right:12px;bottom:114px}.tbtn.s{right:92px;bottom:114px}
 .tbtn.h{right:172px;bottom:34px}.tbtn.p{right:172px;bottom:114px}.tbtn.g{right:252px;bottom:34px}.tbtn.dn{left:132px;bottom:34px}
+
+/* Levels: touch controls stay out of the playfield and use the same capture logic. */
+.levels-touch{position:absolute;inset:auto 0 0;height:160px;z-index:16;pointer-events:none}
+.levels-touch .tbtn{width:54px;height:54px;font-size:21px}
+.level-left{left:12px;bottom:26px}.level-right{left:78px;bottom:26px}.level-up{left:78px;bottom:88px}.level-down{left:144px;bottom:26px}
+.level-jump{right:12px;bottom:26px}.level-attack{right:78px;bottom:26px}.level-dash{right:12px;bottom:88px}.level-interact{right:78px;bottom:88px}
 
 /* =========================================================
    POLISH PASS: entrances, responsive layout, touch comfort
@@ -668,7 +675,7 @@ h1,h2,.game-title,.eyebrow,.game-button,.back-button,.level-button{font-family:"
 .icon{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
 /* ---------------- HOME: layered living background ---------------- */
-.home-screen{overflow:hidden;display:flex;align-items:center;justify-content:center}
+.home-screen{overflow:auto;display:flex;align-items:center;justify-content:center}
 .home-vignette{position:absolute;inset:0;pointer-events:none;
   background:radial-gradient(ellipse at 50% 42%,transparent 42%,rgba(3,5,9,.55) 100%),
              linear-gradient(180deg,rgba(5,8,14,.25),transparent 30%,rgba(3,5,9,.6))}
@@ -679,7 +686,7 @@ h1,h2,.game-title,.eyebrow,.game-button,.back-button,.level-button{font-family:"
 .menu-fog.fog-b{animation-duration:64s;animation-direction:alternate-reverse;opacity:.38}
 
 .home-stage{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;text-align:center;
-  gap:clamp(12px,2.6vh,22px);padding:26px 18px;width:min(760px,100%)}
+  gap:clamp(12px,2.6vh,22px);padding:26px 18px;width:min(760px,100%);margin:auto}
 
 .menu-brand{animation:menuRise .5s cubic-bezier(.2,.8,.2,1) both}
 .brand-eyebrow-line{margin:0 0 2px;letter-spacing:.42em;font-size:.72rem}
@@ -761,7 +768,9 @@ kbd{display:inline-flex;align-items:center;justify-content:center;min-width:1.55
 @keyframes menuRise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 
 /* ---------------- OVERLAYS: play / quit ---------------- */
-.modal .overlay-card{position:relative;width:min(620px,100%);padding:30px 28px;text-align:center;
+.modal{overflow:auto}
+.modal .menu-card{max-height:calc(100dvh - 40px);overflow:auto}
+.modal .overlay-card{position:relative;width:min(620px,100%);max-height:calc(100dvh - 40px);overflow:auto;padding:30px 28px;text-align:center;
   border:1px solid rgba(190,210,235,.2);border-radius:14px;background:rgba(10,15,26,.96);box-shadow:var(--shadow);
   animation:menuRise .3s cubic-bezier(.2,.8,.2,1) both}
 .modal .overlay-card.small{width:min(420px,100%)}
@@ -787,6 +796,8 @@ kbd{display:inline-flex;align-items:center;justify-content:center;min-width:1.55
   box-shadow:0 20px 44px rgba(0,0,0,.42),0 0 26px rgba(150,185,235,.22)}
 .mode-card:active{transform:translateY(1px) scale(.98)}
 .mode-card.nav-selected,.mode-card:focus-visible{outline:2px solid rgba(207,226,255,.9);outline-offset:3px}
+.game-button.nav-selected,.back-button.nav-selected,.toggle-button.nav-selected,.level-button.nav-selected,.hud-button.nav-selected,.chip-btn.nav-selected,.auth-tab.nav-selected,.auth-link.nav-selected,.auth-guest.nav-selected,.wish-skip.nav-selected,.overlay-close.nav-selected{outline:2px solid #cfe2ff;outline-offset:3px}
+#metro-panel .menu-card{max-height:calc(100dvh - 40px);overflow:auto}
 
 .overlay-actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:6px}
 .overlay-actions .menu-btn{min-width:150px;flex-direction:row}
@@ -922,4 +933,10 @@ kbd{display:inline-flex;align-items:center;justify-content:center;min-width:1.55
   .menu-group.system{grid-template-columns:1fr 1fr}
   .game-hud{flex-wrap:wrap}
   .context-prompt{bottom:88px}
+  .levels-touch .tbtn{width:48px;height:48px}
+  .level-right,.level-up{left:66px}.level-down{left:120px}.level-attack,.level-interact{right:66px}
+  #metro-touch .tbtn{width:48px;height:48px;font-size:19px}
+  #metro-touch .tbtn.l{left:8px}#metro-touch .tbtn.r{left:64px}#metro-touch .tbtn.u{left:64px;bottom:92px}#metro-touch .tbtn.dn{left:120px}
+  #metro-touch .tbtn.j{right:8px}#metro-touch .tbtn.a{right:64px}#metro-touch .tbtn.d{right:8px;bottom:92px}#metro-touch .tbtn.s{right:64px;bottom:92px}
+  #metro-touch .tbtn.h{right:120px}#metro-touch .tbtn.p{right:120px;bottom:92px}#metro-touch .tbtn.g{right:176px;bottom:92px}
 }

@@ -42,8 +42,13 @@ const Gacha = (() => {
 
     function state(bannerId) {
         const b = save.gacha.banners;
-        if (!b[bannerId]) b[bannerId] = { pity5: 0, pity4: 0, guaranteed: false };
-        return b[bannerId];
+        if (!BANNERS.some(banner => banner.id === bannerId)) bannerId = BANNERS[0].id;
+        if (!Object.prototype.hasOwnProperty.call(b, bannerId) || !b[bannerId] || typeof b[bannerId] !== "object") b[bannerId] = { pity5: 0, pity4: 0, guaranteed: false };
+        const st = b[bannerId];
+        if (!Number.isFinite(st.pity5)) st.pity5 = 0;
+        if (!Number.isFinite(st.pity4)) st.pity4 = 0;
+        st.guaranteed = st.guaranteed === true;
+        return st;
     }
 
     /* Probability of a 5-star on the NEXT pull (used by the UI too). */
@@ -82,9 +87,10 @@ const Gacha = (() => {
 
     /* Spend coins, roll n times, grant heroes, log history, save. */
     function pull(bannerId, n) {
+        if (n !== 1 && n !== 10) return { error: "Choose one wish or ten wishes." };
         const banner = BANNERS.find(b => b.id === bannerId) || BANNERS[0];
         const total = CONFIG.cost * n;
-        if (save.coins < total) return { error: `You need ${total - save.coins} more coins.` };
+        if (save.coins < total) return { error: `You need ${total - save.coins} more Geo.` };
 
         save.coins -= total;
         const results = [];

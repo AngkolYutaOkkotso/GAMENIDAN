@@ -208,9 +208,9 @@ const MetroFx = (() => {
         if (lastPlay[name] && now - lastPlay[name] < gap) return;
         lastPlay[name] = now;
         const c = ctxGet(); if (!c) return;
-        if (c.state === "suspended") c.resume();
-        const g = c.createGain(); g.gain.value = vol * .55; g.connect(out);
-        try { def(c, g, c.currentTime + .005); } catch (e) { /* audio must never break the game */ }
+        if (c.state === "suspended") { try { Promise.resolve(c.resume()).catch(() => {}); } catch (e) {} }
+        try { const g = c.createGain(); g.gain.value = vol * .55; g.connect(out); def(c, g, c.currentTime + .005); }
+        catch (e) { /* audio must never break the game */ }
     }
 
     /* Push the ambient volume to scenery.js. */

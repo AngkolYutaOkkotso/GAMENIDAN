@@ -6,7 +6,7 @@
 (function () {
     const app = document.getElementById("app");
     let bannerId = Gacha.BANNERS[0].id, busy = false;
-    let loginMode = "login", appReady = false;
+    let loginMode = "login";
 
     /* ---------- build DOM ---------- */
     app.insertAdjacentHTML("beforeend", `
@@ -31,7 +31,7 @@
         </div>
       </section>
 
-      <div id="account-modal" class="modal hidden">
+      <div id="account-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="acc-name">
         <div class="menu-card account-card">
           <button class="back-button compact" type="button" id="account-close">✕ Close</button>
           <div class="eyebrow">Account</div>
@@ -40,10 +40,37 @@
           <div id="acc-actions" class="account-actions"></div>
         </div>
       </div>
+      <div id="save-conflict" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="save-conflict-title">
+        <div class="overlay-card small">
+          <div class="eyebrow">Cloud save</div><h2 id="save-conflict-title">Which save should we keep?</h2>
+          <p class="overlay-copy">This account already has progress in the cloud. Choose which progress to keep; the other save will be replaced.</p>
+          <div class="overlay-actions">
+            <button class="game-button primary" id="save-conflict-cloud" type="button">Load cloud save</button>
+            <button class="game-button" id="save-conflict-local" type="button">Keep this device’s progress</button>
+          </div>
+        </div>
+      </div>
       <div id="toast" class="toast hidden"></div>`);
 
     const $q = id => document.getElementById(id);
     const providerNames = { google: "Google", discord: "Discord" };
+    let conflictResolve = null;
+
+    function resolveConflict(useCloud) {
+        if (!conflictResolve) return;
+        const resolve = conflictResolve; conflictResolve = null;
+        $q("save-conflict").classList.add("hidden");
+        resolve(useCloud);
+    }
+    window.confirmSaveConflict = () => new Promise(resolve => {
+        if (conflictResolve) conflictResolve(false);
+        conflictResolve = resolve;
+        $q("save-conflict").classList.remove("hidden");
+        $q("save-conflict-local").focus();
+        if (window.MenuNav) MenuNav.select($q("save-conflict-local"), false);
+    });
+    $q("save-conflict-cloud").onclick = () => resolveConflict(true);
+    $q("save-conflict-local").onclick = () => resolveConflict(false);
 
     /* ---------- login screen ---------- */
     function setLoginStatus(message, kind = "") {
@@ -80,6 +107,9 @@
         forgot.classList.toggle("hidden", signup);
         switchLabel.textContent = signup ? "Already have an account?" : "New to Hollow Milo?";
         switchButton.textContent = signup ? "Log in" : "Create an account";
+        const guestNote = $q("login-guest").querySelector("small");
+        if (guestNote) guestNote.textContent = Auth.cloudGuests() && !Auth.guestCloudError
+            ? "Progress stays on this device; cloud backup when available" : "Progress stays on this device";
 
         const providers = $q("login-providers");
         providers.innerHTML = "";
@@ -128,9 +158,9 @@
     /* Returns a promise: the loader stays on top until the account check is done,
        so a returning player goes straight to the menu instead of flashing the login. */
     window.showInitialScreen = async function () {
-        appReady = true;
-        await Auth.whenReady(3000);
-        if (Auth.user) showHome();
+        if (Auth.guestChosen()) { showHome(); return; }
+        await Auth.whenReady(1500);
+        if (Auth.user || Auth.guestChosen()) showHome();
         else openLogin();
     };
 
@@ -169,7 +199,7 @@
         if (result.error) {
             setLoginStatus(result.error, "error");
         } else if (result.needsConfirmation) {
-            setLoginStatus("Account created. Check your email to confirm it, then log in.", "success");
+            setLoginStatus("Check your email to confirm your account, then log in. Your guest progress stays on this device.", "success");
             loginMode = "login";
             renderLogin();
         } else {
@@ -214,19 +244,18 @@
         setLoginStatus(result.error || "Password reset email sent. Check your inbox.", result.error ? "error" : "success");
     };
     $q("login-guest").onclick = async () => {
-        if (!Auth.initialized) {
-            setLoginStatus("Account services are still loading. Try again in a moment.", "error");
-            return;
-        }
         const button = $q("login-guest");
         button.disabled = true;
         setLoginStatus("Preparing your guest save…");
         let result;
         try { result = await Auth.continueAsGuest(); }
-        catch (error) { result = { error: error.message || "Guest sign-in failed. Please try again." }; }
+        catch (error) { result = { local: true, warning: "Cloud guest saves are unavailable. Progress will be saved on this device." }; }
         button.disabled = false;
         if (result.error) setLoginStatus(result.error, "error");
-        else { showHome(); toast("Playing as a guest. You can log in any time."); }
+        else {
+            showHome();
+            toast(result.warning || (result.cloud ? "Playing as a cloud guest. You can log in any time." : "Playing as a guest. Progress is saved on this device."));
+        }
     };
 
     function toast(msg) {
@@ -268,7 +297,9 @@
 
     async function doWish(n) {
         if (busy) return; busy = true;
-        const out = Gacha.pull(bannerId, n);
+        let out;
+        try { out = Gacha.pull(bannerId, n); }
+        catch (e) { console.error("Wish failed:", e); $q("wish-msg").textContent = "Could not make this wish. Please try again."; busy = false; return; }
         if (out.error) { $q("wish-msg").textContent = out.error; busy = false; return; }
         $q("wish-msg").textContent = "";
         /* synced to the click: Geo drops immediately, buttons lock, animation starts this frame */
@@ -278,14 +309,16 @@
         ["wish-1", "wish-10"].forEach(id => $q(id).disabled = true);
         try { await GachaAnimation.play(out.results); }
         catch (e) { console.error("Wish animation failed:", e); toast("Animation failed, your result was still saved."); }
-        finally { ["wish-1", "wish-10"].forEach(id => $q(id).disabled = false); renderGacha(); busy = false; }      // pity bars / history refresh once the reveal is closed
+        finally { ["wish-1", "wish-10"].forEach(id => $q(id).disabled = false); renderGacha(); busy = false; }
     }
 
     window.openGacha = function () {
         stopGame(); hideScreens();
         $q("gacha-screen").classList.remove("hidden");
         renderGacha();
+        if (window.MenuNav) MenuNav.autoSelect();
     };
+    window.refreshGacha = () => { if (!$q("gacha-screen").classList.contains("hidden")) renderGacha(); };
     $q("wish-1").onclick = () => doWish(1);
     $q("wish-10").onclick = () => doWish(10);
 
@@ -296,19 +329,25 @@
         if ($q("account-modal").classList.contains("hidden")) return;   // nothing to update while closed
         const p = Auth.profile();
         $q("acc-name").textContent = p.name;
-        $q("acc-method").textContent = p.method === "guest" ? "Guest account" : "Signed in with " + p.method;
+        $q("acc-method").textContent = p.method === "guest" ? (p.cloud ? "Guest account" : "Guest • local save") : "Signed in with " + p.method;
         const img = $q("acc-avatar");
         if (p.avatar) { img.src = p.avatar; img.classList.remove("hidden"); } else img.classList.add("hidden");
         const syncLabel = STATUS[SaveSystem.status] || STATUS.local;
         const syncError = SaveSystem.error || Auth.initError;
-        $q("acc-sync").textContent = Auth.configured()
-            ? syncLabel + (SaveSystem.status === "error" && syncError ? " Details: " + syncError : "")
-            : (Auth.initError
-                ? "Cloud service could not start: " + Auth.initError
-                : "Cloud saves are not configured (see README) – playing local-only.");
+        $q("acc-sync").textContent = !Auth.user && Auth.guestCloudError ? Auth.guestCloudError
+            : !Auth.user && Auth.cloudGuests() && Auth.guestChosen() ? "Local save only. You can retry cloud guest saves below."
+            : Auth.configured() ? syncLabel + (SaveSystem.status === "error" && syncError ? " Details: " + syncError : "")
+            : (Auth.initError ? "Cloud service could not start: " + Auth.initError : "Cloud saves are not configured (see README) – playing local-only.");
 
         const box = $q("acc-actions"); box.innerHTML = "";
-        if (!Auth.configured()) return;
+        if (!Auth.configured()) {
+            if (Auth.cloudGuests() && (Auth.guestCloudError || Auth.guestChosen())) {
+                const retry = document.createElement("button"); retry.className = "game-button"; retry.textContent = "Retry guest cloud save";
+                retry.onclick = async () => { retry.disabled = true; const r = await Auth.retryGuestCloud(); if (r.warning) toast(r.warning); renderAccount(); };
+                box.appendChild(retry);
+            }
+            return;
+        }
         if (Auth.user && SaveSystem.status === "error") {
             const retry = document.createElement("button");
             retry.className = "game-button primary";
@@ -318,13 +357,18 @@
         }
         const names = { google: "Google", discord: "Discord" };
         if (p.method === "guest") {
+            if (!Auth.user && Auth.cloudGuests() && (Auth.guestCloudError || Auth.guestChosen())) {
+                const retry = document.createElement("button"); retry.className = "game-button"; retry.textContent = "Retry guest cloud save";
+                retry.onclick = async () => { retry.disabled = true; const r = await Auth.retryGuestCloud(); if (r.warning) toast(r.warning); renderAccount(); };
+                box.appendChild(retry);
+            }
             const email = document.createElement("button");
             email.className = "game-button primary";
             email.textContent = "Log in with email";
             email.onclick = () => { $q("account-modal").classList.add("hidden"); openLogin("login"); };
             box.appendChild(email);
 
-            ((window.MILO_CONFIG || {}).PROVIDERS || []).forEach(prov => {
+            ((window.MILO_CONFIG || {}).PROVIDERS || []).filter(prov => names[prov]).forEach(prov => {
                 const b = document.createElement("button"); b.className = "game-button";
                 b.textContent = "Save progress with " + names[prov];
                 b.onclick = async () => { const r = await Auth.signInWithProvider(prov); if (r.error) toast(r.error); };
@@ -332,18 +376,17 @@
             });
         } else {
             const b = document.createElement("button"); b.className = "game-button";
-            b.textContent = "Sign out"; b.onclick = async () => { await Auth.signOut(); toast("Signed out."); renderAccount(); };
+            b.textContent = "Sign out"; b.onclick = async () => { const r = await Auth.signOut(); toast(r.warning || "Signed out."); renderAccount(); };
             box.appendChild(b);
         }
     }
 
-    window.openAccount = () => { $q("account-modal").classList.remove("hidden"); renderAccount(); };
-    $q("account-close").onclick = () => $q("account-modal").classList.add("hidden");
+    window.openAccount = () => { $q("account-modal").classList.remove("hidden"); renderAccount(); if (window.MenuNav) MenuNav.autoSelect(); };
+    $q("account-close").onclick = () => { $q("account-modal").classList.add("hidden"); if (window.MenuNav) MenuNav.autoSelect(); };
     Auth.onChange(() => {
         renderAccount();
         updateChip();
         renderLogin();
-        if (appReady && Auth.initialized && Auth.user) showHome();
     });
     SaveSystem.onStatus(() => { renderAccount(); });
 
@@ -367,5 +410,9 @@
         if ("serviceWorker" in navigator && location.protocol.startsWith("http"))
             navigator.serviceWorker.register("sw.js").catch(() => {});
     });
-    document.addEventListener("keydown", e => { if (e.key === "Escape") $q("account-modal").classList.add("hidden"); });
+    document.addEventListener("keydown", e => {
+        if (e.key !== "Escape") return;
+        if (conflictResolve) { resolveConflict(false); e.preventDefault(); e.stopPropagation(); return; }
+        $q("account-modal").classList.add("hidden");
+    });
 })();

@@ -225,7 +225,7 @@
 
           <button class="auth-guest" id="login-guest" type="button">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v3 M9 5h6l1 3H8z M8 8h8v9a4 4 0 0 1-8 0z M12 11.5c1.2 1.3 1.2 3 0 4.2c-1.2-1.2-1.2-2.9 0-4.2z"/></svg>
-            <span><b>Wander as a Guest</b><small>Progress stays on this device</small></span>
+            <span><b>Wander as a Guest</b><small>Progress stays on this device; cloud backup when available</small></span>
           </button>
           <p class="auth-note">Sign in later to carry your guest save into the cloud.</p>
         </div>
@@ -357,7 +357,7 @@
       </div>
     </section>
 
-    <section id="settings-screen" class="screen hidden menu-screen">
+    <section id="settings-screen" class="screen hidden menu-screen scroll-screen">
       <div class="menu-card settings-card">
         <button class="back-button compact" type="button" onclick="goScreen(showHome)">← Home</button>
         <div class="eyebrow">Options</div>
@@ -472,7 +472,7 @@
       </div>
     </section>
 
-    <section id="credits-screen" class="screen hidden menu-screen">
+    <section id="credits-screen" class="screen hidden menu-screen scroll-screen">
       <div class="content-shell credits-shell">
         <header class="screen-header">
           <button class="back-button compact" type="button" onclick="goScreen(showHome)">← Home</button>
@@ -536,6 +536,16 @@
       </div>
 
       <div id="context-prompt" class="context-prompt hidden" aria-hidden="true"></div>
+      <div id="levels-touch" class="levels-touch hidden" role="group" aria-label="Touch controls">
+        <button type="button" class="tbtn level-left" data-level-key="arrowleft" aria-label="Move left">◀</button>
+        <button type="button" class="tbtn level-right" data-level-key="arrowright" aria-label="Move right">▶</button>
+        <button type="button" class="tbtn level-up" data-level-key="arrowup" aria-label="Climb up">▲</button>
+        <button type="button" class="tbtn level-down" data-level-key="arrowdown" aria-label="Climb down">▼</button>
+        <button type="button" class="tbtn level-jump" data-level-action="jump" aria-label="Jump">⤒</button>
+        <button type="button" class="tbtn level-attack" data-level-action="attack" aria-label="Attack">⚔</button>
+        <button type="button" class="tbtn level-dash" data-level-action="dash" aria-label="Dash">≫</button>
+        <button type="button" class="tbtn level-interact" data-level-action="interact" aria-label="Interact or use special ability">✦</button>
+      </div>
 
       <!-- Pause: freezes the level; Esc resumes. Controls live inline so leaving
            the pause menu never risks losing the run. -->
@@ -576,7 +586,10 @@
       function stuck(msg) {
         var p = document.getElementById("loading-lore");
         if (!p || window.__miloBooted) return;
-        p.innerHTML = msg + ' <a href="#" style="color:#e8edf3;text-decoration:underline" onclick="(navigator.serviceWorker?navigator.serviceWorker.getRegistrations().then(function(r){return Promise.all(r.map(function(x){return x.unregister()}))}):Promise.resolve()).then(function(){location.reload()});return false">Reload</a>';
+        p.textContent = msg + ' ';
+        var link = document.createElement('a'); link.href = '#'; link.textContent = 'Reload'; link.style.color = '#e8edf3'; link.style.textDecoration = 'underline';
+        link.onclick = function (event) { event.preventDefault(); (navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (r) { return Promise.all(r.map(function (x) { return x.unregister(); })); }) : Promise.resolve()).then(function () { location.reload(); }); };
+        p.appendChild(link);
       }
       setTimeout(function () { stuck("Taking longer than expected…"); }, 6000);
       window.addEventListener("error", function (e) { stuck("Something went wrong (" + (e.message || "script error") + ")."); });

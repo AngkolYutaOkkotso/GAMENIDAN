@@ -175,32 +175,35 @@ const Metro = (() => {
         /* Normalise whatever (possibly old / corrupted) data is in the save
            so a bad field can never crash the Descent. */
         const raw = (save.metro && typeof save.metro === "object") ? save.metro : {};
-        const arr = (v, keep) => Array.isArray(v) ? v.filter(keep) : [];
+        const arr = (v, keep) => Array.isArray(v) ? [...new Set(v.filter(keep))] : [];
         const isStr = v => typeof v === "string";
+        const roomExists = id => isStr(id) && Object.prototype.hasOwnProperty.call(ROOMS, id);
+        const benchRoom = raw.bench && roomExists(raw.bench.room) && ROOMS[raw.bench.room].bench ? raw.bench.room : base.bench.room;
+        const charmExists = id => isStr(id) && Object.prototype.hasOwnProperty.call(CHARMS, id);
+        const itemIds = new Set(Object.values(ROOMS).flatMap(r => r.items.map(i => i.id)).concat("heart"));
+        const owned = arr(raw.charms && raw.charms.owned, charmExists);
+        const notches = clampNum(raw.notches, 0, 20, base.notches);
+        const equipped = [];
+        arr(raw.charms && raw.charms.on, c => charmExists(c) && owned.includes(c)).forEach(c => {
+            if (equipped.reduce((n, id) => n + CHARMS[id].cost, 0) + CHARMS[c].cost <= notches) equipped.push(c);
+        });
         const m2 = {
             abilities: Object.fromEntries(ABIL_KEYS.map(k => [k, !!(raw.abilities && raw.abilities[k] === true)])),
-            visited: arr(raw.visited, v => isStr(v) && !!ROOMS[v]),
-            collected: arr(raw.collected, isStr),
+            visited: arr(raw.visited, roomExists),
+            collected: arr(raw.collected, id => isStr(id) && itemIds.has(id)),
             broken: arr(raw.broken, v => {
-                if (typeof v !== "string" || !ROOMS[v.split(":")[0]]) return false;
+                if (typeof v !== "string" || !roomExists(v.split(":")[0])) return false;
                 const mm = /^([^:]+):(\d+),(\d+)$/.exec(v);
                 return !!mm && inGrid(+mm[2], +mm[3]);
             }),
             hpMax: clampNum(raw.hpMax, 1, 20, base.hpMax),
             dmg: clampNum(raw.dmg, 1, 20, base.dmg),
-            notches: clampNum(raw.notches, 0, 20, base.notches),
-            charms: {
-                owned: arr(raw.charms && raw.charms.owned, isStr),
-                on: arr(raw.charms && raw.charms.on, isStr)
-            },
+            notches,
+            charms: { owned, on: equipped },
             quest: clampNum(raw.quest, 0, 99, 0),
             bossDead: !!raw.bossDead,
-            bench: {
-                room: (raw.bench && isStr(raw.bench.room) && ROOMS[raw.bench.room]) ? raw.bench.room : base.bench.room,
-                x: clampNum(raw.bench && raw.bench.x, 0, RW, base.bench.x)
-            }
+            bench: { room: benchRoom, x: ROOMS[benchRoom].bench.x }
         };
-        if (raw.geoDirty) m2.geoDirty = true;
         if (!m2.visited.includes(m2.bench.room)) m2.visited.push(m2.bench.room);
         if (!m2.visited.includes("r0")) m2.visited.unshift("r0");
         save.metro = m2;
@@ -605,7 +608,7 @@ const Metro = (() => {
 
     function enter(id, how) {
         const p = P, from = R.id;
-        if (m.geoDirty) { saveGame(); m.geoDirty = false; }
+        if (m.geoDirty) { m.geoDirty = false; saveGame(); }
         const spawn = { vx: p.vx, vy: p.vy };
         const next = ROOMS[id];
 const clampY = y => Math.max(17 * TS, Math.min(22 * TS - p.h - 1, y));
@@ -629,7 +632,7 @@ const clampY = y => Math.max(17 * TS, Math.min(22 * TS - p.h - 1, y));
         const t = it.t;
         if (t === "shard") toast("Glow Shard collected (" + (m.collected.filter(c => c.startsWith("shard")).length + 1) + "/3)");
         else if (t.startsWith("ability:")) { const k = t.split(":")[1]; m.abilities[k] = true; S.popup = { title: ABIL[k][0], text: ABIL[k][1], t: 260 }; }
-        else if (t.startsWith("charm:")) { const k = t.split(":")[1]; m.charms.owned.push(k); S.popup = { title: "Charm: " + CHARMS[k].name, text: CHARMS[k].desc + " Equip at a bench (press C).", t: 260 }; }
+        else if (t.startsWith("charm:")) { const k = t.split(":")[1]; if (!m.charms.owned.includes(k)) m.charms.owned.push(k); S.popup = { title: "Charm: " + CHARMS[k].name, text: CHARMS[k].desc + " Equip at a bench (press C).", t: 260 }; }
         else if (t === "hp") { m.hpMax++; P.hp = m.hpMax; S.popup = { title: "Mask Shard", text: "Maximum health increased.", t: 200 }; }
         else if (t === "dmg") { m.dmg++; S.popup = { title: "Whetstone", text: "Your blade cuts deeper.", t: 200 }; }
         else if (t === "heart") { S.popup = { title: "Heart of the Hollow", text: "The kingdom's pulse returns. You may keep exploring.", t: 400 }; }
@@ -647,7 +650,7 @@ const clampY = y => Math.max(17 * TS, Math.min(22 * TS - p.h - 1, y));
         if (R.bench && Math.abs(cx - R.bench.x) < 40 && p.onGround) { rest(); return; }
         if (R.npc && Math.abs(cx - R.npc.x) < 50) {
             const shards = m.collected.filter(c => c.startsWith("shard")).length;
-            if (m.quest < 2 && shards >= 3) { m.quest = 2; m.charms.owned.push("catcher"); S.dialog = { lines: ["Old Wick: You found them all!", "Old Wick: Take the Soul Catcher charm. Equip it at a bench (C)."], i: 0 }; saveGame(); }
+            if (m.quest < 2 && shards >= 3) { m.quest = 2; if (!m.charms.owned.includes("catcher")) m.charms.owned.push("catcher"); S.dialog = { lines: ["Old Wick: You found them all!", "Old Wick: Take the Soul Catcher charm. Equip it at a bench (C)."], i: 0 }; saveGame(); }
             else { if (m.quest === 0) m.quest = 1; S.dialog = { lines: NPC_LINES(m.quest), i: 0 }; }
         }
     }
@@ -671,11 +674,13 @@ const clampY = y => Math.max(17 * TS, Math.min(22 * TS - p.h - 1, y));
         S.enemies.forEach(stepEnemy); stepShots();
         S.items.forEach(it => { it.bob += .06; if (!it.gone && overlap({ x: it.x - 14, y: it.y - 14, w: 28, h: 28 }, P)) collect(it); });
         S.items = S.items.filter(i => !i.gone);
+        let gotGeo = false;
         S.coins.forEach(c => { c.vy += .35; move(c, c.vx, c.vy); c.vx *= .96; if (grounded(c)) c.vy = 0;
             const mx = P.x + P.w / 2 - c.x, my = P.y + P.h / 2 - c.y;                  // Geo drifts toward you when close
             if (Math.hypot(mx, my) < 90) { c.x += mx * .1; c.y += my * .1; c.vy = 0; }
-            if (overlap(c, { x: P.x - 6, y: P.y - 6, w: P.w + 12, h: P.h + 12 })) { c.got = true; save.coins += c.v; m.geoDirty = true; } });
+            if (overlap(c, { x: P.x - 6, y: P.y - 6, w: P.w + 12, h: P.h + 12 })) { c.got = true; gotGeo = true; save.coins += c.v; } });
         S.coins = S.coins.filter(c => !c.got);
+        if (gotGeo) { m.geoDirty = false; saveGame(); }
         S.parts.forEach(q => { q.x += q.vx; q.y += q.vy; q.vy += .12; q.life--; });
         S.parts = S.parts.filter(q => q.life > 0).slice(-220);
         if (S.banner > 0) S.banner--; if (S.shake > 0) S.shake *= .85; if (S.restFlash > 0) S.restFlash--;
@@ -1048,9 +1053,12 @@ const clampY = y => Math.max(17 * TS, Math.min(22 * TS - p.h - 1, y));
 
     /* ==================================================  UI  ========== */
     function panel(html, after) {
-        const p = document.getElementById("metro-panel"); p.innerHTML = html; p.classList.remove("hidden"); S.paused = true; if (after) after(p);
+        const p = document.getElementById("metro-panel"); p.innerHTML = html; p.classList.remove("hidden"); S.paused = true;
+        Object.keys(K).forEach(k => K[k] = false);
+        if (after) after(p);
+        if (window.MenuNav) MenuNav.autoSelect();
     }
-    function closePanel() { const p = document.getElementById("metro-panel"); p.classList.add("hidden"); p.innerHTML = ""; if (S) S.paused = false; }
+    function closePanel() { const p = document.getElementById("metro-panel"); p.classList.add("hidden"); p.innerHTML = ""; if (S) S.paused = false; Object.keys(K).forEach(k => K[k] = false); }
     function openPause() {
         panel(`<div class="menu-card"><div class="eyebrow">Paused</div><h1>${R.name}</h1>
           <p class="settings-note">Move A/D · Jump Space · Attack F/J (hold ↑/↓ to aim) · Dash Shift · Lantern R · Bell Hook G · Dive Down + Jump in air · Soul bolt E · Heal hold Q · Map M · Rest/Talk ↑</p>
@@ -1099,12 +1107,33 @@ const clampY = y => Math.max(17 * TS, Math.min(22 * TS - p.h - 1, y));
         K[k] = down;
     }
     const kd = e => onKey(e, true), ku = e => onKey(e, false);
+    const padState = {};
+    function pad(dpad = {}, edges = {}) {
+        if (!running || !S) return;
+        if (S.paused) { Object.keys(K).forEach(k => K[k] = false); Object.keys(padState).forEach(k => padState[k] = false); return; }
+        const set = (key, value) => { if (value) K[key] = true; else if (padState[key]) K[key] = false; padState[key] = !!value; };
+        if (dpad.up && !padState.up) K.upP = true;
+        set("left", dpad.left); set("right", dpad.right); set("up", dpad.up); set("down", dpad.down);
+        set("jump", edges.jumpHeld); set("atk", edges.attackHeld); set("dash", edges.dashHeld); set("sp", edges.interactHeld);
+        set("heal", edges.healHeld); set("lamp", edges.lampHeld); set("hook", edges.hookHeld);
+        if (edges.jump) K.jumpP = true; if (edges.attack) K.atkP = true; if (edges.dash) K.dashP = true; if (edges.interact) K.spP = true;
+        if (edges.lamp) K.lampP = true; if (edges.hook) K.hookP = true;
+        if (edges.pause) openPause();
+    }
+    function refreshSave() {
+        if (!running || !R || !P) return;
+        const room = R.id, x = P.x, y = P.y;
+        ensure();
+        const keepRoom = m.visited.includes(room);
+        loadRoom(keepRoom ? room : m.bench.room, keepRoom ? { x, y } : { x: m.bench.x - P.w / 2, y: 22 * TS - P.h - 1 });
+        P.hp = Math.min(P.hp, m.hpMax);
+    }
 
     function buildUI() {
         const app = document.getElementById("app");
         app.insertAdjacentHTML("beforeend", `<section id="metro-screen" class="screen hidden game-screen"><canvas id="metroCanvas"></canvas>
           <div class="game-hud" style="justify-content:flex-end"><button class="hud-button" id="mb-map">🗺 Map</button><button class="hud-button" id="mb-pause">☰</button></div>
-          <div id="metro-touch" class="hidden"></div><div id="metro-panel" class="modal hidden"></div></section>`);
+          <div id="metro-touch" class="hidden"></div><div id="metro-panel" class="modal hidden" role="dialog" aria-modal="true" aria-label="Descent menu"></div></section>`);
         document.getElementById("mb-map").onclick = () => S && (S.paused ? closePanel() : openMap());
         document.getElementById("mb-pause").onclick = () => S && (S.paused ? closePanel() : openPause());
         const t = document.getElementById("metro-touch");
@@ -1148,7 +1177,7 @@ const clampY = y => Math.max(17 * TS, Math.min(22 * TS - p.h - 1, y));
         P = newPlayer(); P.safeT = 0; resize();
         const b = m.bench; loadRoom(b.room, { x: b.x - P.w / 2, y: 22 * TS - P.h - 1 }); P.hp = m.hpMax;
         document.getElementById("metro-screen").classList.remove("hidden");
-        Object.keys(K).forEach(k => K[k] = false);
+        Object.keys(K).forEach(k => K[k] = false); Object.keys(padState).forEach(k => padState[k] = false);
         running = true; addEventListener("keydown", kd); addEventListener("keyup", ku); addEventListener("resize", resize);
         if (window.Scenery) Scenery.setWorld(R.theme);
         const STEP = 1000 / 60; let last = performance.now(), acc = 0;
@@ -1167,8 +1196,8 @@ const clampY = y => Math.max(17 * TS, Math.min(22 * TS - p.h - 1, y));
         running = false;
         if (raf) { cancelAnimationFrame(raf); raf = 0; }
         removeEventListener("keydown", kd); removeEventListener("keyup", ku); removeEventListener("resize", resize);
-        Object.keys(K).forEach(k => K[k] = false);                     // no stuck touch / key state
-        if (m && (wasRunning || m.geoDirty)) { saveGame(); m.geoDirty = false; }  // persist Geo, visited rooms, charms
+        Object.keys(K).forEach(k => K[k] = false); Object.keys(padState).forEach(k => padState[k] = false); // no stuck touch / key state
+        if (m && (wasRunning || m.geoDirty)) { m.geoDirty = false; saveGame(); }  // persist Geo, visited rooms, charms
         const s = document.getElementById("metro-screen"); if (s) s.classList.add("hidden");
         closePanelSafe(); if (window.Scenery) Scenery.pauseAmbient();
     }
@@ -1179,8 +1208,8 @@ const clampY = y => Math.max(17 * TS, Math.min(22 * TS - p.h - 1, y));
     if (!TEST) {
         buildUI();
         /* Persist live Descent progress when the tab is hidden or closed. */
-        const saveIfRunning = () => { if (running && m) { saveGame(); m.geoDirty = false; } };
-        document.addEventListener("visibilitychange", () => { if (document.hidden) saveIfRunning(); });
+        const saveIfRunning = () => { if (running && m) { m.geoDirty = false; saveGame(); } };
+        document.addEventListener("visibilitychange", () => { if (document.hidden) { saveIfRunning(); if (running && S && !S.paused) openPause(); } });
         addEventListener("pagehide", saveIfRunning);
     }
 
@@ -1212,7 +1241,7 @@ const clampY = y => Math.max(17 * TS, Math.min(22 * TS - p.h - 1, y));
         get cam() { return cam; },
         get scale() { return scale; }
     };
-    return { start, stop, _test };
+    return { start, stop, pad, refreshSave, back: closePanel, get running() { return running; }, get paused() { return !!(S && S.paused); }, _test };
 })();
 window.Metro = Metro;
 window.openMetro = function () { stopGame(); hideScreens(); Metro.start(); };

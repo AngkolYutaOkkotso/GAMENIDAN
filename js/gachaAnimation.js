@@ -25,9 +25,9 @@ const GachaAnimation = (() => {
     /* ---------------- audio (Web Audio, no files) ---------------- */
     let ac = null;
     function audio() {
-        if (!save.settings.sound) return null;
-        if (!ac) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null; ac = new AC(); }
-        if (ac.state === "suspended") ac.resume();         // the wish click is the user gesture
+        if (!save.settings.sound || (save.settings.audio && save.settings.audio.sfx === 0)) return null;
+        if (!ac) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null; try { ac = new AC(); } catch (e) { return null; } }
+        if (ac.state === "suspended") { try { Promise.resolve(ac.resume()).catch(() => {}); } catch (e) {} }
         return ac;
     }
     const noiseBuf = c => { const b = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; };
@@ -59,15 +59,17 @@ const GachaAnimation = (() => {
 
     /* ---------------------------- play ---------------------------- */
     function play(results) {
+        if (!Array.isArray(results) || !results.length) return Promise.resolve();
         return new Promise(resolve => {
             const best = Math.max(...results.map(r => r.rarity));
             const color = COLORS[best], baseColor = COLORS[3];
-            const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            const reduced = (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) || !!save.settings.reduceMotion;
             const { meteor: tMeteor, flash: tFlashLen, cardStep } = TIMINGS;
             const tReveal = tMeteor + tFlashLen;
 
             const overlay = document.createElement("div");
             overlay.id = "wish-overlay";
+            overlay.setAttribute("role", "dialog"); overlay.setAttribute("aria-modal", "true"); overlay.setAttribute("aria-label", "Wish results");
             overlay.innerHTML = `<canvas></canvas><button class="wish-skip">Skip ⏭</button><div class="wish-results hidden"></div>`;
             document.body.appendChild(overlay);
             const canvas = overlay.querySelector("canvas"), ctx = canvas.getContext("2d");
@@ -78,7 +80,7 @@ const GachaAnimation = (() => {
             const c = audio();
             const bus = c ? c.createGain() : null;     // cinematic (whoosh/boom) - silenced by Skip
             const cbus = c ? c.createGain() : null;    // card chimes - always audible
-            if (c) { bus.gain.value = 0.8; bus.connect(c.destination); cbus.gain.value = 0.8; cbus.connect(c.destination); }
+            if (c) { const volume = .8 * (save.settings.audio && typeof save.settings.audio.sfx === "number" ? Math.max(0, Math.min(1, save.settings.audio.sfx / 100)) : 1); bus.gain.value = volume; bus.connect(c.destination); cbus.gain.value = volume; cbus.connect(c.destination); }
             const A0 = c ? c.currentTime + 0.05 : 0;     // audio origin = animation t=0 (50 ms lead)
             if (c && !reduced) {
                 whoosh(c, bus, A0, tMeteor / 1000);
@@ -89,7 +91,7 @@ const GachaAnimation = (() => {
             function resize() {
                 const dpr = Math.min(devicePixelRatio || 1, 2);
                 W = innerWidth; H = innerHeight; canvas.width = W * dpr; canvas.height = H * dpr;
-                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             }
             resize(); addEventListener("resize", resize);
 
@@ -115,6 +117,7 @@ const GachaAnimation = (() => {
                   </div>
                   <button class="game-button primary wish-continue" style="animation-delay:${lead + results.length * cardStep + 200}ms">Continue</button>`;
                 box.querySelector(".wish-continue").onclick = close;
+                if (window.MenuNav) MenuNav.autoSelect();
                 /* chimes: same offsets as the CSS delays above */
                 if (c) {
                     const base = c.currentTime;
@@ -135,6 +138,7 @@ const GachaAnimation = (() => {
             function frame(now) {
                 const t = now - start;
                 if (reduced && !revealed) { burst(); reveal(); }
+                if (!ctx) { if (!revealed) reveal(); return; }
 
                 ctx.clearRect(0, 0, W, H);
                 const bg = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * .8);
@@ -197,9 +201,11 @@ const GachaAnimation = (() => {
             skipBtn.onclick = () => {
                 start = performance.now() - tReveal;                 // jump visuals to the reveal...
                 if (bus) bus.gain.setTargetAtTime(0, c.currentTime, 0.05);   // ...and silence the whoosh/boom
-                burstDone = true;
+                burstDone = true; reveal();
             };
-            raf = requestAnimationFrame(frame);
+            if (window.MenuNav) MenuNav.autoSelect();
+            if (!ctx) reveal();
+            else raf = requestAnimationFrame(frame);
         });
     }
 
