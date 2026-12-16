@@ -646,17 +646,18 @@ function startLoading() {
         setProgress(100);
         screen.classList.add("done");
         setTimeout(() => {
-            screen.classList.add("leaving");
-            if (window.showInitialScreen) window.showInitialScreen();
-            else showHome();
-            /* showInitialScreen() hides every screen; keep the loader painted on top
-               while it fades out, then remove it for good. */
-            screen.classList.remove("hidden");
-            setTimeout(() => {
-                screen.classList.add("hidden");
-                screen.classList.remove("leaving");
-                screen.style.display = "none";
-            }, 760);
+            /* Decide the first screen (waits for the account check), THEN fade the loader.
+               The loader stays painted on top until that decision is made. */
+            const decide = window.showInitialScreen ? window.showInitialScreen() : showHome();
+            Promise.resolve(decide).catch(e => console.warn("Start-up screen failed:", e)).then(() => {
+                screen.classList.remove("hidden");
+                screen.classList.add("leaving");
+                setTimeout(() => {
+                    screen.classList.add("hidden");
+                    screen.classList.remove("leaving");
+                    screen.style.display = "none";
+                }, 760);
+            });
         }, 380);
     };
 

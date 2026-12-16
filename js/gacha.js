@@ -63,6 +63,7 @@ const Gacha = (() => {
 
         if (r < p5) {                                   // ---- 5 star
             st.pity5 = 0;
+            st.pity4 = 0;                               // a 5★ also counts as a 4★-or-better pull
             let id;
             if (banner.featured5) {
                 if (st.guaranteed || Math.random() < CONFIG.featuredChance) { id = banner.featured5; st.guaranteed = false; }
