@@ -10,7 +10,7 @@
 ========================================================= */
 const Auth = (() => {
     let client = null, user = null, initialized = false;
-    const listeners = [];
+    const listeners = [], readyWaiters = [];
 
     const cfg = () => window.MILO_CONFIG || {};
     const hasKeys = () =>
@@ -27,8 +27,8 @@ const Auth = (() => {
         if (window.supabase) return Promise.resolve();
         return new Promise((resolve, reject) => {
             const s = document.createElement("script");
-            s.src = "vendor/supabase.js"; s.async = true;
-            s.onload = resolve; s.onerror = () => reject(new Error("could not load vendor/supabase.js"));
+            s.src = "vendor/supabase-2.120.1.js"; s.async = true;
+            s.onload = resolve; s.onerror = () => reject(new Error("could not load the Supabase library"));
             document.head.appendChild(s);
         });
     }
@@ -55,11 +55,22 @@ const Auth = (() => {
     }
 
     const emit = () => listeners.forEach(fn => fn(profile(), user));
+
+    /* Resolves once the session check is finished (or never blocks past `ms`). */
+    function markReady() {
+        initialized = true;
+        readyWaiters.splice(0).forEach(fn => fn());
+    }
+    const whenReady = (ms = 3000) => new Promise(resolve => {
+        if (initialized) return resolve();
+        readyWaiters.push(resolve);
+        setTimeout(resolve, ms);
+    });
     const onChange = fn => listeners.push(fn);
 
     async function init() {
         guestId();
-        if (!hasKeys()) { initialized = true; emit(); return; }
+        if (!hasKeys()) { markReady(); emit(); return; }
         try {
             await withTimeout(loadLibrary(), 10000);
             client = window.supabase.createClient(cfg().SUPABASE_URL, cfg().SUPABASE_ANON_KEY);
@@ -78,7 +89,7 @@ const Auth = (() => {
                 if (changed) { emit(); if (user) SaveSystem.sync(); }
             });
         }
-        initialized = true;
+        markReady();
         emit();
         if (user) await SaveSystem.sync();
     }
@@ -163,7 +174,7 @@ const Auth = (() => {
     }
 
     return {
-        init, onChange, profile, signInWithProvider, signInWithPassword,
+        init, onChange, profile, whenReady, signInWithProvider, signInWithPassword,
         signUpWithPassword, resetPassword, continueAsGuest, signOut,
         get client() { return client; },
         get user() { return user; },

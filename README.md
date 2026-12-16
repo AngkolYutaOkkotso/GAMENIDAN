@@ -44,7 +44,7 @@ Without Supabase configured the game works exactly as before (local save only) a
 
 ## Set up accounts + cloud saves (Supabase, free tier)
 1. Create a project at supabase.com.
-2. **SQL Editor** → paste and run `supabase/schema.sql`.
+2. **SQL Editor** → paste and run `supabase/schema.sql`. (Safe to re-run after updates: it rebuilds the policies, the size check and the `updated_at` trigger.)
 3. **Authentication → Providers → Anonymous Sign-Ins** → enable (used for guest accounts).
 4. **Authentication → Sign In / Providers** → enable **Manual linking** (lets a guest upgrade without losing the save).
 5. Enable **Google** and/or **Discord** providers (create OAuth apps in each console; the callback URL is shown in the Supabase provider page).
@@ -213,6 +213,7 @@ Push the folder to GitHub → import in Vercel → Framework preset **Other**, n
 ### Troubleshooting
 - Stuck on loading after an update: hard-refresh (Ctrl+Shift+R) or click the Reload link; an old cached version can be the cause.
 - Cloud saves unavailable: the game keeps working locally; check `config.js` and that Anonymous sign-ins are enabled in Supabase.
+- The bundled client is `vendor/supabase-2.120.1.js` (supabase-js 2.120.1). It supports the new `sb_publishable_…` keys; the old 2.45 build did not. The file name changed on purpose so browsers cannot keep an old cached copy.
 
 ## The Hollow Descent (Metroidvania mode)
 Home -> **Descend**. Your normal level mode is untouched (now called **Levels**). The Descent uses your selected hero's look, shares Geo with the shrine, and saves into `save.metro` (so it syncs to the cloud like everything else). Design and staging: `docs/DESIGN.md`.

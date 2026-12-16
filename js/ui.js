@@ -125,9 +125,12 @@
     }
     window.openLogin = openLogin;
 
-    window.showInitialScreen = function () {
+    /* Returns a promise: the loader stays on top until the account check is done,
+       so a returning player goes straight to the menu instead of flashing the login. */
+    window.showInitialScreen = async function () {
         appReady = true;
-        if (Auth.initialized && Auth.user) showHome();
+        await Auth.whenReady(3000);
+        if (Auth.user) showHome();
         else openLogin();
     };
 
