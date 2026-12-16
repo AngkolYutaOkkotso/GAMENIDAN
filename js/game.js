@@ -53,6 +53,8 @@ function notify(msg) {
    SAVE DATA
 ========================================================= */
 
+// Keep this list in sync with the hero definitions below; saves may not introduce unknown heroes.
+const HERO_IDS = ["milo", "luna", "rocco", "zuki", "blaze", "taro", "koko", "piko", "mimi", "bruno"];
 const defaultSave = {
     coins: 1000,
     selectedHero: "milo",
@@ -77,20 +79,42 @@ function cloneDefault() {
     return JSON.parse(JSON.stringify(defaultSave));
 }
 
-/* Merge any (possibly old / partial) save object onto the defaults. */
+/* Merge old, partial or corrupt saves without letting invalid fields reach the UI. */
 function normalizeSave(data) {
     const base = cloneDefault();
-    data = data || {};
+    const record = value => value && typeof value === "object" && !Array.isArray(value) ? value : {};
+    const integer = (value, fallback, max = Number.MAX_SAFE_INTEGER) => Number.isFinite(value) ? Math.max(0, Math.min(max, Math.floor(value))) : fallback;
+    data = record(data);
+    const settings = record(data.settings), profile = record(data.profile), gacha = record(data.gacha);
+    const unlocked = Array.isArray(data.unlockedHeroes) ? [...new Set(data.unlockedHeroes.filter(id => HERO_IDS.includes(id)))] : [];
+    if (!unlocked.includes("milo")) unlocked.unshift("milo");
+    const completed = {};
+    Object.entries(record(data.completedLevels)).forEach(([key, value]) => { if (/^[0-6]-[0-3]$/.test(key) && value === true) completed[key] = true; });
+    const banners = {};
+    Object.entries(record(gacha.banners)).forEach(([id, value]) => {
+        if (typeof id !== "string" || !id || !/^[\w-]{1,40}$/.test(id) || ["__proto__", "constructor", "prototype"].includes(id)) return;
+        const b = record(value);
+        banners[id] = { pity5: integer(b.pity5, 0, 89), pity4: integer(b.pity4, 0, 9), guaranteed: b.guaranteed === true };
+    });
+    const history = Array.isArray(gacha.history) ? gacha.history.filter(h => h && HERO_IDS.includes(h.hero) && [3, 4, 5].includes(h.rarity))
+        .slice(0, 100).map(h => ({ t: integer(h.t, 0), banner: typeof h.banner === "string" ? h.banner.slice(0, 40) : "standard", hero: h.hero, rarity: h.rarity, isNew: h.isNew === true })) : [];
     return {
         ...base,
-        ...data,
-        settings: { ...base.settings, ...(data.settings || {}) },
-        profile: { ...base.profile, ...(data.profile || {}) },
-        gacha: { ...base.gacha, ...(data.gacha || {}),
-                 banners: (data.gacha && data.gacha.banners) || {},
-                 history: (data.gacha && data.gacha.history) || [] },
-        unlockedHeroes: Array.isArray(data.unlockedHeroes) ? data.unlockedHeroes : ["milo"],
-        completedLevels: data.completedLevels || {}
+        coins: integer(data.coins, base.coins),
+        selectedHero: unlocked.includes(data.selectedHero) ? data.selectedHero : "milo",
+        unlockedHeroes: unlocked,
+        completedLevels: completed,
+        settings: {
+            music: settings.music !== false, sound: settings.sound !== false, controlHints: settings.controlHints !== false,
+            reduceMotion: settings.reduceMotion === true, highContrast: settings.highContrast === true,
+            ...(settings.fx && typeof settings.fx === "object" && !Array.isArray(settings.fx) ? { fx: settings.fx } : {}),
+            ...(settings.audio && typeof settings.audio === "object" && !Array.isArray(settings.audio) ? { audio: settings.audio } : {})
+        },
+        savedAt: integer(data.savedAt, 0),
+        profile: { name: typeof profile.name === "string" ? profile.name : "", avatar: typeof profile.avatar === "string" ? profile.avatar : "",
+                   method: typeof profile.method === "string" ? profile.method : "guest", userId: typeof profile.userId === "string" ? profile.userId : "" },
+        gacha: { totalPulls: integer(gacha.totalPulls, 0), banners, history },
+        metro: data.metro && typeof data.metro === "object" && !Array.isArray(data.metro) ? data.metro : null
     };
 }
 
@@ -106,13 +130,19 @@ function loadSave() {
 
 /* Replace the live save in place (used after a cloud load / logout). */
 function applySave(data) {
-    const merged = normalizeSave(data);
+    const merged = normalizeSave(data), oldMusic = save.settings.music;
     Object.keys(save).forEach(k => delete save[k]);
     Object.assign(save, merged);
     try { localStorage.setItem("miloMushroomSave", JSON.stringify(save)); } catch (e) {}
+    if (window.SaveSystem && SaveSystem.remember) SaveSystem.remember();
     updateAllHUD();
     renderHeroes();
     updateSettingsButtons();
+    applySettingsClasses();
+    if (window.MetroFx && MetroFx.refreshLabels) MetroFx.refreshLabels();
+    if (window.Metro && Metro.refreshSave) Metro.refreshSave();
+    if (window.Scenery && oldMusic !== save.settings.music) Scenery.applyMusicPref(save.settings.music);
+    if (window.refreshGacha) window.refreshGacha();
 }
 
 let save = loadSave();
@@ -381,6 +411,8 @@ function closeOverlay() {
         const el = $(id);
         if (el) el.classList.add("hidden");
     });
+    const result = $("result-overlay");
+    if (result && result.isConnected !== false) result.remove();
 }
 
 /* Screen swaps that deserve a transition are wrapped in a short wipe
@@ -609,8 +641,8 @@ function startLoading() {
 
     /* Long enough to actually see the sigil fill and the title rise, but still
        capped so a slow network can never hold the player here. */
-    const MIN = 1900;     // shortest time the loading screen is shown
-    const MAX = 3200;     // never wait longer than this, whatever the network does
+    const MIN = 500;      // short, but still long enough to see the sigil
+    const MAX = 1500;     // never wait longer than this, whatever the network does
     const RING = 414.69;  // circumference of the sigil's progress ring (r = 66)
     const t0 = performance.now();
     let finished = false, loreIndex = 0, loreTimer = 0;
@@ -801,7 +833,7 @@ function renderHeroes() {
                 }
             </small>
 
-            <button class="game-button">
+            <button class="game-button${selected ? " hero-selected" : ""}">
                 ${
                     selected
                         ? "SELECTED"
@@ -814,6 +846,7 @@ function renderHeroes() {
 
         const button =
             card.querySelector("button");
+        if (!button) return;
 
         button.addEventListener("click", () => {
             if (unlocked) {
@@ -844,6 +877,8 @@ function renderHeroes() {
 
         grid.appendChild(card);
     });
+    const screen = $("heroes-screen");
+    if (screen && !screen.classList.contains("hidden") && window.MenuNav) MenuNav.autoSelect();
 }
 
 /* =========================================================
@@ -851,6 +886,7 @@ function renderHeroes() {
 ========================================================= */
 
 function isLevelUnlocked(world, level) {
+    if (!Number.isInteger(world) || !Number.isInteger(level) || !worlds[world] || !levelNames[world][level]) return false;
     if (world === 0 && level === 0) {
         return true;
     }
@@ -877,7 +913,7 @@ function showWorldMap() {
 
     let menu = $("world-map-menu");
 
-    if (!menu) {
+    if (!menu || menu.isConnected === false) {
         menu = document.createElement("div");
         menu.id = "world-map-menu";
         map.appendChild(menu);
@@ -1002,6 +1038,7 @@ function showWorldMap() {
 
         </div>
     `;
+    menuReady();
 }
 
 /* =========================================================
@@ -1012,8 +1049,13 @@ const canvas = $("gameCanvas");
 const ctx = canvas
     ? canvas.getContext("2d")
     : null;
+let viewportScale = 1;
+const viewWidth = () => (window.innerWidth || 1280) / viewportScale;
+const viewHeight = () => (window.innerHeight || 720) / viewportScale;
 
 function resizeCanvas() {
+    viewportScale = Math.max(.5, Math.min(1.5, (window.innerHeight || 720) / 720));
+    setupLevelsTouch();
     if (!canvas || !ctx) return;
 
     const dpr =
@@ -1032,10 +1074,10 @@ function resizeCanvas() {
         window.innerHeight + "px";
 
     ctx.setTransform(
-        dpr,
+        dpr * viewportScale,
         0,
         0,
-        dpr,
+        dpr * viewportScale,
         0,
         0
     );
@@ -1086,6 +1128,7 @@ function clearInput() {
     Object.keys(justPressed).forEach(key => {
         justPressed[key] = false;
     });
+    if (window.MenuNav && MenuNav.held) Object.keys(MenuNav.held).forEach(key => { MenuNav.held[key] = false; });
 }
 
 /* =========================================================
@@ -1148,10 +1191,13 @@ const player = {
 ========================================================= */
 
 function startLevel(world, level) {
+    if (!Number.isInteger(world) || !Number.isInteger(level) || !worlds[world] || !levelNames[world][level]) return;
     currentWorld = world;
     currentLevel = level;
 
     stopGame();
+    hideScreens();
+    paused = false;
 
     const menu = $("world-map-menu");
 
@@ -1189,6 +1235,12 @@ function startLevel(world, level) {
     player.attackTimer = 0;
     player.dashTimer = 0;
     player.abilityTimer = 0;
+    player.squash = 0;
+    player.wasAir = false;
+    player.shadowY = 364;
+    player.stepT = 0;
+    player.animation = 0;
+    player.animationFrame = 0;
 
     /* cooldowns + shield must never leak from the previous level */
     player.attackCooldown = 0;
@@ -1541,7 +1593,7 @@ function drawProps() {
 
     props.forEach(prop => {
 
-        if (prop.x < cameraX - 60 || prop.x > cameraX + window.innerWidth + 60) return;
+        if (prop.x < cameraX - 60 || prop.x > cameraX + viewWidth() + 60) return;
 
         Art.prop(ctx, prop.kind, prop.x, prop.y, prop.seed, t, prop.world);
     });
@@ -1884,7 +1936,7 @@ window.addEventListener(
         /* Esc always works while a level runs: pause / resume. */
         if (key === "escape" && gameRunning) {
             event.preventDefault();
-            togglePause();
+            if (!event.repeat) togglePause();
             return;
         }
 
@@ -1919,17 +1971,17 @@ window.addEventListener(
             attack();
         }
 
-        if (key === "e") {
+        if (key === "e" && !event.repeat) {
             /* E interacts with the goal banner; otherwise it is the
                hero's special ability (unchanged behaviour). */
             if (!tryInteract()) useSpecial();
         }
 
-        if (event.key === "Shift") {
+        if (event.key === "Shift" && !event.repeat) {
             dash();
         }
 
-        if (key === " ") {
+        if (key === " " && !event.repeat) {
             handleSpace();
         }
     }
@@ -1944,11 +1996,13 @@ window.addEventListener(
         keys[key] = false;
 
         /* variable jump height: releasing Space early cuts the rise */
-        if (key === " " && player.vy < -4) {
-            player.vy *= 0.55;
-        }
+        if (key === " ") releaseJump();
     }
 );
+
+function releaseJump() {
+    if (gameRunning && !paused && player.vy < -4) player.vy *= 0.55;
+}
 
 window.addEventListener("blur", clearInput);
 
@@ -1983,8 +2037,35 @@ window.MiloInput = {
         else if (name === "attack") attack();
         else if (name === "dash") dash();
         else if (name === "interact") { if (!tryInteract()) useSpecial(); }
-    }
+    },
+    release(name) { if (name === "jump") releaseJump(); }
 };
+
+function setupLevelsTouch() {
+    const panel = $("levels-touch");
+    if (!panel) return;
+    const touch = (typeof navigator !== "undefined" && (navigator.maxTouchPoints || 0) > 0) || (window.matchMedia && matchMedia("(pointer: coarse)").matches) || window.innerWidth <= 760;
+    panel.classList.toggle("hidden", !touch);
+    if (!panel.querySelectorAll) return;
+    panel.querySelectorAll("button").forEach(button => {
+        if (button.dataset.bound) return;
+        button.dataset.bound = "true";
+        const key = button.dataset.levelKey, action = button.dataset.levelAction;
+        const release = () => {
+            if (key) keys[key] = false;
+            if (action === "jump") { keys[" "] = false; releaseJump(); }
+        };
+        button.addEventListener("pointerdown", event => {
+            if (event.button != null && event.button !== 0 && event.pointerType === "mouse") return;
+            event.preventDefault();
+            try { button.setPointerCapture(event.pointerId); } catch (e) {}
+            if (key) keys[key] = true;
+            if (action) { if (action === "jump") keys[" "] = true; window.MiloInput.action(action); }
+        });
+        ["pointerup", "pointercancel", "lostpointercapture"].forEach(type => button.addEventListener(type, release));
+        button.addEventListener("contextmenu", event => event.preventDefault());
+    });
+}
 
 /* =========================================================
    SPACE / JUMP / LADDERS
@@ -2581,14 +2662,9 @@ function useSpecial() {
 
 function damagePlayer(amount = 1) {
 
-    if (
-        player.invincible > 0 ||
-        player.shield
-    ) {
-        return;
-    }
+    if (!gameRunning || paused || player.invincible > 0 || player.shield) return;
 
-    health -= amount;
+    health = Math.max(0, health - amount);
 
     player.invincible = 90;
     player.hurtTimer = 25;
@@ -2640,9 +2716,13 @@ function updateGame() {
     if (fx && fx.frozen()) return;
 
     updatePlayer();
+    if (!gameRunning) return;
     updateEnemies();
+    if (!gameRunning) return;
     updateProjectiles();
+    if (!gameRunning) return;
     updateHazards();
+    if (!gameRunning) return;
     updateCoins();
     updateCheckpoints();
     updateParticles();
@@ -2791,7 +2871,7 @@ function updatePlayer() {
     player.grounded = false;
 
     if (!player.climbing) platforms.forEach(platform => {
-        if (platform.x + platform.width < cameraX - 40 || platform.x > cameraX + window.innerWidth + 40) return;
+        if (platform.x + platform.width < cameraX - 40 || platform.x > cameraX + viewWidth() + 40) return;
 
 
         const horizontal =
@@ -3586,9 +3666,9 @@ function respawnAtCheckpoint() {
 
     /* snap the camera back so it never drifts across the world */
     cameraX = clamp(
-        player.x - window.innerWidth * 0.35,
+        player.x - viewWidth() * 0.35,
         0,
-        Math.max(0, levelWidth - window.innerWidth)
+        Math.max(0, levelWidth - viewWidth())
     );
 }
 
@@ -3684,13 +3764,13 @@ function updateCamera() {
 
     const target = clamp(
         player.x -
-            window.innerWidth * 0.35 +
+            viewWidth() * 0.35 +
             lookAhead,
         0,
         Math.max(
             0,
             levelWidth -
-            window.innerWidth
+            viewWidth()
         )
     );
 
@@ -3704,7 +3784,7 @@ function updateCamera() {
         cameraX += diff * 0.12;
     }
 
-    cameraX = clamp(cameraX, 0, Math.max(0, levelWidth - window.innerWidth));
+    cameraX = clamp(cameraX, 0, Math.max(0, levelWidth - viewWidth()));
 }
 
 /* =========================================================
@@ -4042,10 +4122,10 @@ function drawGame() {
     if (!ctx || !canvas) return;
 
     const width =
-        window.innerWidth;
+        viewWidth();
 
     const height =
-        window.innerHeight;
+        viewHeight();
 
     ctx.clearRect(
         0,
@@ -4089,7 +4169,7 @@ function drawGame() {
     ctx.restore();
 
     /* atmosphere: fog, particles, dynamic lighting (js/scenery.js) */
-    if (window.Scenery) Scenery.draw(ctx, { cameraX, world: currentWorld, player });
+    if (window.Scenery) Scenery.draw(ctx, { cameraX, world: currentWorld, player, width: viewWidth(), height: viewHeight() });
 
     /* screen-space feedback: damage vignette and (optional) flashes */
     if (fx) fx.drawScreen(ctx, width, height);
@@ -4110,10 +4190,10 @@ function drawSky() {
         worlds[currentWorld];
 
     const width =
-        window.innerWidth;
+        viewWidth();
 
     const height =
-        window.innerHeight;
+        viewHeight();
 
     const key =
         currentWorld +
@@ -4169,10 +4249,10 @@ function drawParallaxBackground() {
         worlds[currentWorld];
 
     const width =
-        window.innerWidth;
+        viewWidth();
 
     const height =
-        window.innerHeight;
+        viewHeight();
 
     const far =
         cameraX * 0.18;
@@ -4268,7 +4348,7 @@ function drawParallaxBackground() {
 function drawMeadowBackground(offset) {
 
     const height =
-        window.innerHeight;
+        viewHeight();
 
     for (
         let x =
@@ -4276,7 +4356,7 @@ function drawMeadowBackground(offset) {
             offset % 400;
 
         x <
-        window.innerWidth + 400;
+        viewWidth() + 400;
 
         x += 400
     ) {
@@ -4308,7 +4388,7 @@ function drawMeadowBackground(offset) {
 function drawForestBackground(offset) {
 
     const height =
-        window.innerHeight;
+        viewHeight();
 
     for (
         let x =
@@ -4316,7 +4396,7 @@ function drawForestBackground(offset) {
             offset % 350;
 
         x <
-        window.innerWidth + 350;
+        viewWidth() + 350;
 
         x += 350
     ) {
@@ -4348,7 +4428,7 @@ function drawForestBackground(offset) {
 function drawCaveBackground(offset) {
 
     const height =
-        window.innerHeight;
+        viewHeight();
 
     ctx.fillStyle =
         "rgba(20,18,45,.35)";
@@ -4356,7 +4436,7 @@ function drawCaveBackground(offset) {
     ctx.fillRect(
         0,
         0,
-        window.innerWidth,
+        viewWidth(),
         height
     );
 
@@ -4366,7 +4446,7 @@ function drawCaveBackground(offset) {
             offset % 300;
 
         x <
-        window.innerWidth + 300;
+        viewWidth() + 300;
 
         x += 300
     ) {
@@ -4397,7 +4477,7 @@ function drawCloudBackground(offset) {
             offset % 500;
 
         x <
-        window.innerWidth + 500;
+        viewWidth() + 500;
 
         x += 500
     ) {
@@ -4423,7 +4503,7 @@ function drawCloudBackground(offset) {
 function drawVolcanoBackground(offset) {
 
     const height =
-        window.innerHeight;
+        viewHeight();
 
     ctx.fillStyle =
         "rgba(255,100,30,.12)";
@@ -4431,7 +4511,7 @@ function drawVolcanoBackground(offset) {
     ctx.fillRect(
         0,
         0,
-        window.innerWidth,
+        viewWidth(),
         height
     );
 
@@ -4441,7 +4521,7 @@ function drawVolcanoBackground(offset) {
             offset % 600;
 
         x <
-        window.innerWidth + 600;
+        viewWidth() + 600;
 
         x += 600
     ) {
@@ -4461,7 +4541,7 @@ function drawVolcanoBackground(offset) {
 function drawIceBackground(offset) {
 
     const height =
-        window.innerHeight;
+        viewHeight();
 
     for (
         let x =
@@ -4469,7 +4549,7 @@ function drawIceBackground(offset) {
             offset % 500;
 
         x <
-        window.innerWidth + 500;
+        viewWidth() + 500;
 
         x += 500
     ) {
@@ -4488,7 +4568,7 @@ function drawIceBackground(offset) {
 function drawCastleBackground(offset) {
 
     const height =
-        window.innerHeight;
+        viewHeight();
 
     for (
         let x =
@@ -4496,7 +4576,7 @@ function drawCastleBackground(offset) {
             offset % 600;
 
         x <
-        window.innerWidth + 600;
+        viewWidth() + 600;
 
         x += 600
     ) {
@@ -4879,7 +4959,7 @@ function drawPlatforms() {
     const viewLeft = cameraX - 40;
     const viewRight =
         cameraX +
-        window.innerWidth +
+        viewWidth() +
         40;
 
     platforms.forEach(platform => {
@@ -4900,7 +4980,7 @@ function drawPlatforms() {
             platform.x,
             platform.y,
             platform.width,
-            platform.height
+            platform.type === "ground" ? Math.max(platform.height, viewHeight() - platform.y) : platform.height
         );
 
         ctx.fillStyle =
@@ -5120,7 +5200,7 @@ function drawCheckpoints() {
 
     checkpoints.forEach(checkpoint => {
 
-        if (checkpoint.x < cameraX - 90 || checkpoint.x > cameraX + window.innerWidth + 90) return;
+        if (checkpoint.x < cameraX - 90 || checkpoint.x > cameraX + viewWidth() + 90) return;
 
         const groundY = checkpoint.y;        /* planted on the surface */
         const poleTop = groundY - 118;
@@ -5197,7 +5277,7 @@ function drawCheckpoints() {
 function drawCoins() {
 
     coinsItems.forEach(coin => {
-        if (coin.x + 30 < cameraX || coin.x - 30 > cameraX + window.innerWidth) return;
+        if (coin.x + 30 < cameraX || coin.x - 30 > cameraX + viewWidth()) return;
 
 
         if (coin.collected) return;
@@ -5268,7 +5348,7 @@ function drawCoins() {
 function drawEnemies() {
 
     enemies.forEach(enemy => {
-        if (enemy.x + 400 < cameraX || enemy.x - 400 > cameraX + window.innerWidth) return;
+        if (enemy.x + 400 < cameraX || enemy.x - 400 > cameraX + viewWidth()) return;
 
         if (!enemy.alive) {
 
@@ -6323,11 +6403,11 @@ function drawBossBar() {
     const width =
         Math.min(
             600,
-            window.innerWidth - 80
+            viewWidth() - 80
         );
 
     const x =
-        window.innerWidth / 2 -
+        viewWidth() / 2 -
         width / 2;
 
     const y = 105;
@@ -6381,7 +6461,7 @@ function drawBossBar() {
 
     ctx.fillText(
         boss.name,
-        window.innerWidth / 2,
+        viewWidth() / 2,
         y - 8
     );
 
@@ -6405,7 +6485,7 @@ function setHud(id, value) {
 
 function updateAllHUD() {
 
-    ["home-coins", "hero-coins", "game-coins"].forEach(id => setHud(id, save.coins));
+    ["home-coins", "hero-coins", "game-coins", "wish-coins"].forEach(id => setHud(id, save.coins));
 
     const hero = heroes.find(h => h.id === save.selectedHero) || heroes[0];
     setHud("current-hero", hero.name);
@@ -6517,7 +6597,7 @@ function startGameLoop() {
 
         drawGame();
 
-        animationId = requestAnimationFrame(loop);
+        animationId = gameRunning ? requestAnimationFrame(loop) : null;
     }
 
     animationId = requestAnimationFrame(loop);
@@ -6578,7 +6658,7 @@ function showResult(success) {
     let overlay =
         $("result-overlay");
 
-    if (!overlay) {
+    if (!overlay || overlay.isConnected === false) {
 
         overlay =
             document.createElement(
@@ -6647,6 +6727,8 @@ function showResult(success) {
             ? "WORLD MAP"
             : "TRY AGAIN";
 
+    button.disabled = false;
+    menuReady();
     button.onclick = () => {
 
         /* guard: the button can be clicked twice (or after a screen
@@ -6681,6 +6763,8 @@ function initializeGame() {
 
     updateSettingsButtons();
     applySettingsClasses();
+    if (window.MetroFx && MetroFx.refreshLabels) MetroFx.refreshLabels();
+    setupLevelsTouch();
 
     renderHeroes();
 

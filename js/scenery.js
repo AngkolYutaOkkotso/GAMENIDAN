@@ -22,7 +22,7 @@ const Scenery = (() => {
         { dark: .62, fog: "140,100,170", glow: "230,180,255", p: { c: "220,170,255", n: 50, vy: -.15, vx: .1,  s: 2.4, twinkle: 1 }, root: 87,  wind: 260 }   // castle: motes
     ];
 
-    let world = 0, lastCam = 0, parts = [];
+    let world = 0, lastCam = 0, parts = [], particleSize = "";
 
     /* Ambient volume from Settings > Ambient volume (0-100, default 100). */
     const ambientLevel = () => { const sv = (typeof window.getSaveData === "function") ? window.getSaveData() : save; const a = sv.settings && sv.settings.audio; return a && typeof a.ambient === "number" ? Math.max(0, Math.min(1, a.ambient / 100)) : 1; };
@@ -88,9 +88,10 @@ const Scenery = (() => {
         return { x: Math.random() * w, y: anywhere ? Math.random() * h : (p.vy < 0 ? h + 10 : -10),
                  z: .3 + Math.random() * .7, ph: Math.random() * 6.28, r: p.s * (.5 + Math.random()) };
     }
-    function rebuild() {
+    function rebuild(w = innerWidth, h = innerHeight) {
         const t = THEMES[world] || THEMES[0];
-        parts = Array.from({ length: t.p.n }, () => spawn(t, innerWidth, innerHeight, true));
+        parts = Array.from({ length: t.p.n }, () => spawn(t, w, h, true));
+        particleSize = w + "x" + h;
         cache.key = "";                                     // force cache rebuild
     }
 
@@ -102,12 +103,12 @@ const Scenery = (() => {
         else if (ema < 17.5 && quality < 2 && frames % 540 === 0) quality++;   // healthy for a while -> richer again
     }
 
-    function draw(ctx, { cameraX, world: wi, player }) {
-        const now = performance.now();
+    function draw(ctx, { cameraX, world: wi, player, width, height }) {
+        const now = performance.now(), w = width || innerWidth, h = height || innerHeight;
         adaptQuality(now);
-        if (wi !== world) { world = wi; rebuild(); }
-        if (!parts.length) rebuild();
-        const w = innerWidth, h = innerHeight, sec = now / 1000, t = THEMES[world] || THEMES[0];
+        if (wi !== world) { world = wi; rebuild(w, h); }
+        if (!parts.length || particleSize !== w + "x" + h) rebuild(w, h);
+        const sec = now / 1000, t = THEMES[world] || THEMES[0];
         if (cache.key !== world + ":" + w + "x" + h) buildCache(w, h);
         const dCam = cameraX - lastCam; lastCam = cameraX;
 
@@ -164,40 +165,47 @@ const Scenery = (() => {
     /* -------------------------- audio -------------------------- */
     let ac, master, windGain, windFilter, drones = [], echoTimer, delay;
 
+    function resumeAudio() { if (ac && ac.state === "suspended") { try { Promise.resolve(ac.resume()).catch(() => {}); } catch (e) {} } }
     function initAudio() {
         if (ac) return;
         const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-        ac = new AC(); master = ac.createGain(); master.gain.value = 0; master.connect(ac.destination);
+        try {
+            ac = new AC(); master = ac.createGain(); master.gain.value = 0; master.connect(ac.destination);
 
-        /* wind = looping noise -> band-pass, slowly modulated by an LFO */
-        const buf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), d = buf.getChannelData(0);
-        let last = 0; for (let i = 0; i < d.length; i++) { last = (last + .02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; }
-        const noise = ac.createBufferSource(); noise.buffer = buf; noise.loop = true;
-        windFilter = ac.createBiquadFilter(); windFilter.type = "bandpass"; windFilter.Q.value = .8;
-        windGain = ac.createGain(); windGain.gain.value = .5;
-        const lfo = ac.createOscillator(), lfoAmt = ac.createGain(); lfo.frequency.value = .12; lfoAmt.gain.value = .25;
-        lfo.connect(lfoAmt).connect(windGain.gain); lfo.start();
-        noise.connect(windFilter).connect(windGain).connect(master); noise.start();
+            /* wind = looping noise -> band-pass, slowly modulated by an LFO */
+            const buf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), d = buf.getChannelData(0);
+            let last = 0; for (let i = 0; i < d.length; i++) { last = (last + .02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; }
+            const noise = ac.createBufferSource(); noise.buffer = buf; noise.loop = true;
+            windFilter = ac.createBiquadFilter(); windFilter.type = "bandpass"; windFilter.Q.value = .8;
+            windGain = ac.createGain(); windGain.gain.value = .5;
+            const lfo = ac.createOscillator(), lfoAmt = ac.createGain(); lfo.frequency.value = .12; lfoAmt.gain.value = .25;
+            lfo.connect(lfoAmt).connect(windGain.gain); lfo.start();
+            noise.connect(windFilter).connect(windGain).connect(master); noise.start();
 
-        /* soft detuned drone pad */
-        [1, 1.5, 2].forEach((mult, i) => {
-            const o = ac.createOscillator(), g = ac.createGain();
-            o.type = "sine"; g.gain.value = .045 / (i + 1); o.connect(g).connect(master); o.start();
-            drones.push({ o, mult });
-        });
+            /* soft detuned drone pad */
+            [1, 1.5, 2].forEach((mult, i) => {
+                const o = ac.createOscillator(), g = ac.createGain();
+                o.type = "sine"; g.gain.value = .045 / (i + 1); o.connect(g).connect(master); o.start();
+                drones.push({ o, mult });
+            });
 
-        /* distant echoing "plinks" through a feedback delay */
-        delay = ac.createDelay(2); delay.delayTime.value = .55;
-        const fb = ac.createGain(); fb.gain.value = .5; const wet = ac.createGain(); wet.gain.value = .5;
-        delay.connect(fb).connect(delay); delay.connect(wet).connect(master);
-        echoTimer = setInterval(() => {
-            if (!ac || master.gain.value < .01 || Math.random() < .5) return;
-            const t = THEMES[world] || THEMES[0], o = ac.createOscillator(), g = ac.createGain();
-            o.type = "triangle"; o.frequency.value = t.root * [2, 3, 4, 5][Math.floor(Math.random() * 4)];
-            g.gain.setValueAtTime(0, ac.currentTime); g.gain.linearRampToValueAtTime(.06, ac.currentTime + .02);
-            g.gain.exponentialRampToValueAtTime(.0005, ac.currentTime + 1.2);
-            o.connect(g); g.connect(delay); g.connect(master); o.start(); o.stop(ac.currentTime + 1.3);
-        }, 3500);
+            /* distant echoing "plinks" through a feedback delay */
+            delay = ac.createDelay(2); delay.delayTime.value = .55;
+            const fb = ac.createGain(); fb.gain.value = .5; const wet = ac.createGain(); wet.gain.value = .5;
+            delay.connect(fb).connect(delay); delay.connect(wet).connect(master);
+            echoTimer = setInterval(() => {
+                if (!ac || master.gain.value < .01 || Math.random() < .5) return;
+                const t = THEMES[world] || THEMES[0], o = ac.createOscillator(), g = ac.createGain();
+                o.type = "triangle"; o.frequency.value = t.root * [2, 3, 4, 5][Math.floor(Math.random() * 4)];
+                g.gain.setValueAtTime(0, ac.currentTime); g.gain.linearRampToValueAtTime(.06, ac.currentTime + .02);
+                g.gain.exponentialRampToValueAtTime(.0005, ac.currentTime + 1.2);
+                o.connect(g); g.connect(delay); g.connect(master); o.start(); o.stop(ac.currentTime + 1.3);
+            }, 3500);
+        } catch (e) {
+            if (echoTimer) clearInterval(echoTimer);
+            if (ac && ac.close) try { Promise.resolve(ac.close()).catch(() => {}); } catch (err) {}
+            ac = null; master = null; windFilter = null; windGain = null; drones = [];
+        }
     }
 
     /* Smoothly move wind/drone pitch to the new world's values (cross-fade). */
@@ -212,7 +220,7 @@ const Scenery = (() => {
     function setWorld(i) {
         world = i; rebuild();
         initAudio(); if (!ac) return;
-        if (ac.state === "suspended") ac.resume();
+        resumeAudio();
         applyWorldAudio(2.5);
         fadeTo(save.settings.music ? .5 * ambientLevel() : 0, .8);        // ambience follows the Music toggle and its volume
     }
@@ -223,7 +231,7 @@ const Scenery = (() => {
         if (!on && !ac) return;                 // nothing is playing yet
         initAudio();
         if (!ac) return;
-        if (on && ac.state === "suspended") ac.resume();
+        if (on) resumeAudio();
         fadeTo(on ? .5 * ambientLevel() : 0, .25);
     }
 
@@ -240,7 +248,7 @@ const Scenery = (() => {
     }
 
     /* Browsers only allow audio after a user gesture. */
-    ["pointerdown", "keydown"].forEach(ev => addEventListener(ev, () => { if (ac && ac.state === "suspended") ac.resume(); }, { passive: true }));
+    ["pointerdown", "keydown"].forEach(ev => addEventListener(ev, resumeAudio, { passive: true }));
 
     return { draw, setWorld, pauseAmbient, applyMusicPref, setVolume, resetCamera, THEMES };
 })();

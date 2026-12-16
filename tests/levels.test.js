@@ -94,6 +94,13 @@ const randomKeys = () => ({
   " ": Math.random() < .08, arrowup: Math.random() < .03
 });
 
+/* ---------------------------------------------------------------- 0. saves stay valid */
+{
+  const bad = normalizeSave({ coins: -10, selectedHero: "missing", unlockedHeroes: ["milo", "luna", "luna", "missing"], completedLevels: { "0-0": true, "9-9": true, "0-1": "yes" }, settings: { music: "no", sound: false }, gacha: { banners: { standard: { pity5: 999, pity4: -4, guaranteed: 1 } }, history: [{ hero: "luna", rarity: 3, t: 5 }, { hero: "missing", rarity: 9 }] } });
+  ok(bad.coins === 0 && bad.selectedHero === "milo" && bad.unlockedHeroes.join(",") === "milo,luna" && Object.keys(bad.completedLevels).join(",") === "0-0", "save: invalid currency, heroes and levels are normalized");
+  ok(bad.settings.music === true && bad.settings.sound === false && bad.gacha.banners.standard.pity5 === 89 && bad.gacha.banners.standard.pity4 === 0 && bad.gacha.banners.standard.guaranteed === false && bad.gacha.history.length === 1, "save: settings and gacha data cannot break the UI");
+}
+
 /* ---------------------------------------------------------------- 1. start a level */
 let err = null;
 try {

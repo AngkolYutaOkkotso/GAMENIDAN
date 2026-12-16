@@ -10,7 +10,7 @@
      access is guarded, so the headless tests can ignore this file.
 ========================================================= */
 (function () {
-    const NAV_SEL = ".menu-btn, .game-button, .back-button, .toggle-button, .level-button, .hud-button, .auth-tab, .auth-link, .auth-guest, .wish-skip";
+    const NAV_SEL = ".menu-btn, .game-button, .back-button, .toggle-button, .level-button, .hud-button, .mode-card, .overlay-close, .chip-btn, .auth-tab, .auth-link, .auth-guest, .wish-skip";
     const REPEAT_MS = 170;          /* gamepad/keyboard auto-repeat for navigation */
     const held = { left: false, right: false, up: false, down: false, jump: false, attack: false, dash: false, interact: false, pause: false };
 
@@ -29,19 +29,23 @@
     /* Overlays (pause / play / quit / account) sit above their screen; the
        topmost visible one owns the keyboard. Otherwise the visible screen does. */
     function activeRoot() {
-        const overlays = document.querySelectorAll("#pause-overlay:not(.hidden), #play-overlay:not(.hidden), #quit-overlay:not(.hidden), #account-modal:not(.hidden), #result-overlay:not(.hidden)");
+        const overlays = document.querySelectorAll("#pause-overlay:not(.hidden), #play-overlay:not(.hidden), #quit-overlay:not(.hidden), #account-modal:not(.hidden), #save-conflict:not(.hidden), #result-overlay:not(.hidden), #metro-panel:not(.hidden), #wish-overlay");
         if (overlays.length) return overlays[overlays.length - 1];
         const screens = document.querySelectorAll(".screen:not(.hidden)");
-        return screens.length ? screens[screens.length - 1] : document.body;
+        const screen = screens.length ? screens[screens.length - 1] : document.body;
+        const map = document.getElementById("world-map-menu");
+        if (screen && screen.id === "map-screen" && map && !map.classList.contains("hidden")) return map;
+        return screen;
     }
 
     function buttons(root) {
         if (!root || !root.querySelectorAll) return [];
         return Array.prototype.filter.call(root.querySelectorAll(NAV_SEL), b => {
             if (b.disabled || b.getAttribute("aria-disabled") === "true") return false;
-            if (b.classList.contains("hidden")) return false;
+            if (b.classList.contains("hidden") || (b.closest && b.closest(".hidden"))) return false;
             const r = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
-            return !r || r.width > 0 || r.height > 0 || true;   /* stub DOM reports 0 size - keep */
+            if (r && r.width === 0 && r.height === 0 && b.getClientRects) return b.getClientRects().length > 0;
+            return true;
         });
     }
 
@@ -79,7 +83,8 @@
     /* Pre-select the natural first choice of whatever screen just appeared. */
     function autoSelect() {
         const list = buttons(activeRoot());
-        select(list[0] || null, false);
+        const primary = list.find(b => b.classList.contains("play") || b.classList.contains("mode-card") || b.classList.contains("wish-continue") || b.classList.contains("level-button") || b.classList.contains("hero-selected") || b.id === "wish-1");
+        select(primary || list[0] || null, false);
     }
 
     /* Esc: close the top overlay, else press the screen's back button. */
@@ -89,6 +94,8 @@
             window.togglePause();
             return true;
         }
+        if (overlay && overlay.id === "metro-panel" && window.Metro && Metro.back) { Metro.back(); return true; }
+        if (overlay && overlay.id === "save-conflict") { const local = overlay.querySelector("#save-conflict-local"); if (local) { local.click(); return true; } }
         if (overlay && overlay.id && ["play-overlay", "quit-overlay", "account-modal"].indexOf(overlay.id) !== -1) {
             const close = overlay.querySelector("[data-close], .back-button, .overlay-close");
             if (close) { close.click(); return true; }
@@ -111,12 +118,12 @@
            the pause overlay but still leaves Esc to the game. */
         const running = typeof gameRunning !== "undefined" && gameRunning;
         const playing = running && !(typeof paused !== "undefined" && paused);
-        if (playing) return;
+        if (playing || (window.Metro && Metro.running && !Metro.paused)) return;
 
         const key = (e.key || "").toLowerCase();
         const navKeys = ["arrowup", "arrowdown", "arrowleft", "arrowright", "w", "s", "a", "d", "enter", " ", "escape"];
         if (navKeys.indexOf(key) === -1) return;
-        if (key === "escape" && running) return;
+        if (key === "escape" && (running || (window.Metro && Metro.running))) return;
 
         const now = performance.now();
         if (["arrowup", "arrowdown", "arrowleft", "arrowright", "w", "s"].indexOf(key) !== -1) {
@@ -162,12 +169,13 @@
     }
 
     /* ---------- gamepad ---------- */
+    function resetHeld() { Object.keys(held).forEach(key => { held[key] = false; }); }
     function pollPad() {
         if (!navigator.getGamepads) return;
         let pads;
         try { pads = navigator.getGamepads(); } catch (e) { return; }
-        const gp = padIndex >= 0 && pads[padIndex] ? pads[padIndex] : (pads && pads[0]);
-        if (!gp) return;
+        const gp = padIndex >= 0 && pads[padIndex] ? pads[padIndex] : (pads && Array.from(pads).find(p => p && p.connected !== false));
+        if (!gp) { resetHeld(); if (padIndex >= 0 && window.Metro && Metro.pad) Metro.pad({}, {}); padIndex = -1; prevButtons = []; return; }
         padIndex = gp.index;
 
         const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
@@ -178,13 +186,18 @@
 
         const playing = typeof gameRunning !== "undefined" && gameRunning &&
             !(typeof paused !== "undefined" && paused);
+        const metroPlaying = window.Metro && Metro.running && !Metro.paused;
 
-        if (playing) {
+        if (metroPlaying && Metro.pad) {
+            Metro.pad(dpad, { jump: btn(0) && !prevButtons[0], jumpHeld: btn(0), attack: btn(2) && !prevButtons[2], attackHeld: btn(2), dash: btn(5) && !prevButtons[5], dashHeld: btn(5), interact: btn(1) && !prevButtons[1], interactHeld: btn(1), healHeld: btn(3), lamp: btn(4) && !prevButtons[4], lampHeld: btn(4), hook: btn(7) && !prevButtons[7], hookHeld: btn(7), pause: btn(9) && !prevButtons[9] });
+            held.jump = btn(0); held.attack = btn(2); held.dash = btn(5); held.interact = btn(1);
+        } else if (playing) {
             /* gameplay bridge: continuous movement + edge actions */
             held.left = dpad.left; held.right = dpad.right; held.up = dpad.up; held.down = dpad.down;
             const press = (i, name, fn) => {
                 const on = btn(i), was = prevButtons[i];
                 if (on && !was && typeof fn === "function") fn();
+                if (!on && was && name === "jump" && window.MiloInput && MiloInput.release) MiloInput.release("jump");
                 held[name] = on;
             };
             press(0, "jump", () => { if (window.MiloInput) MiloInput.action("jump"); });
@@ -194,6 +207,8 @@
             if (btn(9) && !prevButtons[9] && window.MiloInput) MiloInput.action("pause");
             held.pause = btn(9);
         } else {
+            resetHeld();
+            if (window.Metro && Metro.pad) Metro.pad({}, {});
             /* menu navigation with a gentle auto-repeat */
             const dir = dpad.up ? -1 : dpad.down ? 1 : 0;
             if (dir && now - lastNav > REPEAT_MS) { lastNav = now; move(dir); }

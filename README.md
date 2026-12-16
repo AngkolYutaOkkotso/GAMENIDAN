@@ -21,6 +21,7 @@ js/menuNav.js     one menu navigation model (keyboard / mouse / gamepad) + scree
 docs/DESIGN.md    full design doc. Tags show what is built: [BUILT], [STAGE n] (scheduled), [PLANNED]
 docs/POLISH_PLAN.md  the polish pass: before/after audit, UI style guide, controls + ladder logic, testing checklist
 tests/metro.test.js  automated simulation tests for the Descent (node tests/metro.test.js)
+tests/accounts.test.js  mocked guest/auth/cloud-save tests (node tests/accounts.test.js)
 js/scenery.js     particles, fog, lighting, procedural ambient audio
 js/threshold.js   loading + login screen atmosphere (soul motes, moths, parallax, lore lines)
 js/art.js         the Art Kit: palette, role-based mob silhouettes, the shared Vessel renderer,
@@ -45,8 +46,8 @@ Without Supabase configured the game works exactly as before (local save only) a
 ## Set up accounts + cloud saves (Supabase, free tier)
 1. Create a project at supabase.com.
 2. **SQL Editor** → paste and run `supabase/schema.sql`. (Safe to re-run after updates: it rebuilds the policies, the size check and the `updated_at` trigger.)
-3. **Authentication → Providers → Anonymous Sign-Ins** → enable (used for guest accounts).
-4. **Authentication → Sign In / Providers** → enable **Manual linking** (lets a guest upgrade without losing the save).
+3. **Authentication → Sign In / Providers → Anonymous Sign-Ins** → enable if you want cloud-backed guest accounts. If it is off (or the network is unavailable), the game automatically lets guests play with local saves instead.
+4. **Authentication → Sign In / Providers** → enable **Manual linking** if you want a guest to link Google/Discord without changing their cloud user ID.
 5. Enable **Google** and/or **Discord** providers (create OAuth apps in each console; the callback URL is shown in the Supabase provider page).
 6. **Authentication → URL Configuration** → set *Site URL* to your Vercel URL and add `http://localhost:8080` to *Redirect URLs*.
 7. Copy **Project URL** and **anon public key** (Project Settings → API) into `config.js`.
@@ -54,11 +55,11 @@ Without Supabase configured the game works exactly as before (local save only) a
 The anon key is meant to be public; Row Level Security in `schema.sql` restricts every player to their own row. **Never** put the `service_role` key in this project.
 
 ### Testing guest vs logged-in
-- Open the game to see the login screen. Choose **Continue with Google** to create or access an account, or use email/password, Discord, or **Continue as Guest**.
-- Guest mode uses a local UUID in `localStorage.miloGuestId`; when configured, pressing **Continue as Guest** also creates a Supabase anonymous user for cloud saves.
-- From Home → 👤 chip, choose **Log in with email** or **Save progress with Google** to back up a guest save.
+- Open the game to see the login screen. Choose **Continue with Google** to create or access an account, or use email/password, Discord, or **Wander as a Guest**.
+- Guests always get local saves (UUID in `localStorage.miloGuestId`). With `ALLOW_GUEST_CLOUD: true`, the game also attempts anonymous Supabase sign-in; if disabled or unavailable, a message explains that progress is local and the game opens normally. Set `ALLOW_GUEST_CLOUD: false` to skip that request entirely. The guest choice is remembered on that device.
+- From Home → 👤 chip, choose **Log in with email** or **Save progress with Google** to back up a guest save. If anonymous sign-ins were disabled, you can retry guest cloud saves from this panel after enabling them in Supabase.
 - Open the site in a private window, sign in with the same account → the cloud save loads.
-- If a device has local progress and logs into a different account that already has a cloud save, you are asked which to keep.
+- If a device has guest progress and logs into a different account that already has a cloud save, you are asked which to keep. Regular accounts and local guests also keep separate device snapshots so signing out cannot leak another account's progress.
 
 ## How saving works
 `game.js` still writes `localStorage` (key `miloMushroomSave`) on every `saveGame()`. That function now stamps `savedAt` and calls `SaveSystem.schedulePush()`, which uploads after 2.5 s of quiet (level complete, coin pickup, purchase, wish, hero select, settings) and also when the tab is hidden or on sign-out. On login `SaveSystem.sync()` keeps whichever of cloud/local has the newer `savedAt`.
@@ -98,7 +99,7 @@ When you press Wish, the result is rolled, Geo is deducted, the save is written 
 `js/scenery.js` draws fog (darker, mossier, ashier per world), drifting particles and dynamic lighting over the existing parallax backgrounds, and runs generated ambient audio (wind, drone pad, echoing plinks) that glides between worlds. Tweak per-world mood in `THEMES`. The ambience follows the Music setting. No audio files or tilesets are required; to use your own art, replace the `draw*Background` functions in `game.js`.
 
 ## What changed in game.js
-Search for `SaveSystem`, `Scenery`, `applySave`, `normalizeSave` and `"gacha-screen"` – about 50 added lines; gameplay is untouched.
+Search for `SaveSystem`, `Scenery`, `applySave`, `normalizeSave` and `"gacha-screen"` for save, scenery and menu integration; gameplay fixes include input cleanup, pause/restart handling and viewport scaling.
 
 ## Presentation overhaul (characters, mobs, animation, feel)
 
@@ -141,9 +142,10 @@ collision agree, and everything else is presentation.
 ```bash
 npx http-server -p 8080          # then open http://localhost:8080
 open preview/art.html            # art gallery: silhouettes, palettes, props, black-fill test
-node tests/levels.test.js        # Levels + Art Kit smoke test (45 checks)
-node tests/metro.test.js         # Descent physics + art (61 checks)
+node tests/levels.test.js        # Levels + Art Kit smoke test (47 checks)
+node tests/metro.test.js         # Descent physics + art (64 checks)
 node tests/art.test.js           # pixel tests: silhouettes, contrast, tells (18 checks)
+node tests/accounts.test.js      # guest fallback, account isolation and cloud save reconciliation (23 checks)
 node tools/sheet.js              # re-render preview/sheet-*.png after an art change
 node tools/frame.js              # render real frames: preview/frame-levels-*.png
 ```
@@ -204,15 +206,15 @@ between menus and gameplay. Reduced-motion (OS or setting) disables entrances an
 Push the folder to GitHub → import in Vercel → Framework preset **Other**, no build command → Deploy. Then add your Vercel URL to Supabase *Site URL / Redirect URLs*.
 
 ## Performance (why it loads fast now)
-- **Nothing third-party blocks startup.** The old build waited on a CDN script and Google Fonts before `game.js` could run, so a slow or blocked connection froze the loading screen at 0 %. Fonts and the Supabase library are now self-hosted, and Supabase only loads *after* the menu is on screen (and only if `config.js` has keys). Every cloud call has an 8 s timeout, so a bad connection can never freeze the game.
-- **Real loading screen:** about 0.5 s, hard cap 1.5 s. If the game still fails to boot, a "Reload" link appears after 6 s (it also clears the service worker cache).
+- **Nothing third-party blocks startup.** The old build waited on a CDN script and Google Fonts before `game.js` could run, so a slow or blocked connection froze the loading screen at 0 %. Fonts and the Supabase library are self-hosted; Supabase starts after page load and never blocks the menu (and only loads if `config.js` has keys). Cloud calls are bounded (8 s; guest sign-in 4.5 s), so a bad connection cannot freeze the game.
+- **Real loading screen:** about 0.5 s; the visual loader is capped at 1.5 s and account restoration is bounded separately. Guest play never waits for a cloud save. If the game still fails to boot, a "Reload" link appears after 6 s (it unregisters the service worker).
 - **Fixed 60 Hz game logic:** the game no longer runs 2.4x too fast on 144 Hz monitors.
 - **Cheaper drawing:** off-screen platforms, enemies and coins are skipped, HUD text is only written when it changes, particles are capped, and the scenery layer uses pre-rendered sprites instead of per-frame gradients / `shadowBlur`. It lowers its own quality automatically if FPS drops.
 - **Offline / repeat visits:** `sw.js` caches static files. When you deploy changes, bump `VERSION` in `sw.js`.
 
 ### Troubleshooting
 - Stuck on loading after an update: hard-refresh (Ctrl+Shift+R) or click the Reload link; an old cached version can be the cause.
-- Cloud saves unavailable: the game keeps working locally; check `config.js` and that Anonymous sign-ins are enabled in Supabase.
+- Cloud guest saves unavailable: the game keeps working locally; enable **Authentication → Sign In / Providers → Anonymous Sign-Ins** in Supabase, or set `ALLOW_GUEST_CLOUD: false` in `config.js` to skip anonymous requests. Regular email/OAuth accounts are independent of that guest setting.
 - The bundled client is `vendor/supabase-2.120.1.js` (supabase-js 2.120.1). It supports the new `sb_publishable_…` keys; the old 2.45 build did not. The file name changed on purpose so browsers cannot keep an old cached copy.
 
 ## The Hollow Descent (Metroidvania mode)

@@ -292,6 +292,12 @@ ok(shaft(false) === false, "r4: without wall jump the shaft is unreachable");
   const { m: mm } = T.init({});
   ok(mm.abilities.lantern === true && mm.abilities.sink === false && mm.abilities.hook === false && mm.abilities.dash === true && mm.abilities.wall === false,
      "save: the six ability flags load; corrupt values fall back to false");
+  global.save = { coins: 0, selectedHero: "milo", metro: { visited: ["r0", "r0", "__proto__", "r3"], collected: ["shard1", "shard1", "shardFake"], charms: { owned: ["heavy", "heavy", "constructor"], on: ["heavy", "swift", "heavy"] }, broken: ["r8:20,21", "r8:20,21", "r8:99,99", "__proto__:1,1"], bench: { room: "r2", x: 99999 } } };
+  const normalized = T.init({}).m;
+  ok(normalized.visited.join(",") === "r0,r3" && normalized.collected.join(",") === "shard1" && normalized.charms.owned.join(",") === "heavy" && normalized.charms.on.join(",") === "heavy" && normalized.broken.join(",") === "r8:20,21", "save: invalid rooms, items, charms and broken tiles are filtered and deduplicated");
+  ok(normalized.bench.room === "r0" && normalized.bench.x === T.ROOMS.r0.bench.x, "save: a bench in a room without a bench falls back to the safe starting bench");
+  global.save = { coins: 0, selectedHero: "milo", metro: { notches: 1, charms: { owned: ["heavy", "swift"], on: ["heavy", "swift"] } } };
+  ok(T.init({}).m.charms.on.join(",") === "swift", "save: equipped charms cannot exceed the notch limit");
   global.save = { coins: 0, selectedHero: "milo" };
 }
 
